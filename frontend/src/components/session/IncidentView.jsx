@@ -17,11 +17,6 @@ const ROLE_COLOR = {
   attitude: C.violet, vsi: C.blue, heading: C.rose, turn: C.pink, engine: C.yellow,
 };
 const OTHER = [C.gray, C.grayLight, C.slate, C.neutral];
-const KIND = {
-  perception: { label: "Seeing it", cls: "bad" }, action: { label: "Acting on it", cls: "bad" },
-  handling: { label: "Handling", cls: "bad" }, workload: { label: "Workload", cls: "warn" },
-  context: { label: "Context", cls: "info" }, positive: { label: "Good", cls: "good" }, data: { label: "Data", cls: "muted" },
-};
 const CONTROLS = [
   { key: "throttle", label: "Throttle", color: C.yellow, scale: 0.01 },
   { key: "elevator", label: "Stick fore/aft", color: C.cyan, scale: 1 },
@@ -78,6 +73,9 @@ export default function IncidentView({ resultId, index, onClose, onWatch, debrie
     };
   }, [a]);
 
+  // only MAVIS's alert for this very rule is marked on the chart (backend app/incidents.py: this_rule)
+  const ruleCalls = (a?.context?.callouts || []).filter((c) => c.this_rule);
+
   const series = useMemo(() => (a?.series || []).map((p) => ({
     t: p.t, v: p.v,
     ...Object.fromEntries(CONTROLS.map((c) => [c.key, p[c.key] == null ? null : p[c.key] * c.scale])),
@@ -116,16 +114,6 @@ export default function IncidentView({ resultId, index, onClose, onWatch, debrie
           <div className="inc-body">
             <Explanation a={a} win={win} job={debriefJob} onChange={(explanation) => setA((x) => ({ ...x, explanation }))} />
 
-            <section className="inc-findings">
-              {a.findings.length === 0 && <div className="rc-muted">Nothing stood out.</div>}
-              {a.findings.map((f) => (
-                <div key={f.code} className={"inc-finding " + (KIND[f.kind]?.cls || "info")}>
-                  <span className="inc-kind">{KIND[f.kind]?.label || f.kind}</span>
-                  <span>{f.text}</span>
-                </div>
-              ))}
-            </section>
-
             <section className="inc-chart">
               <h3>
                 {a.rule.metric ? labelOf(a.rule.metric) : "Value"} <span className="rc-muted">· allowed range shaded</span>
@@ -149,7 +137,7 @@ export default function IncidentView({ resultId, index, onClose, onWatch, debrie
                   <ReferenceLine x={0} stroke="var(--danger)" />
                   <ReferenceLine x={a.breach.dur_s} stroke={C.green} strokeDasharray="5 4" />
                   {a.response.first_input && <ReferenceLine x={a.response.first_input.t} stroke={C.yellow} />}
-                  {a.context.callouts.filter((c) => c.who !== "trainee").map((c, i) => (
+                  {ruleCalls.map((c, i) => (
                     <ReferenceLine key={i} x={c.t} stroke={C.violet} strokeDasharray="2 3" />
                   ))}
                   <Line dataKey="v" stroke="var(--text)" dot={false} strokeWidth={1.8} isAnimationActive={false} connectNulls
@@ -162,7 +150,7 @@ export default function IncidentView({ resultId, index, onClose, onWatch, debrie
                 <span><i className="dash" style={{ borderColor: C.amber }} />build-up starts ({s1(a.onset.t)})</span>
                 {a.response.first_input && <span><i style={{ background: C.yellow }} />first input ({s1(a.response.first_input.t)})</span>}
                 <span><i style={{ background: "var(--danger)" }} />limit crossed (0 s)</span>
-                {a.context.callouts.some((c) => c.who !== "trainee") && <span><i className="dash" style={{ borderColor: C.violet }} />MAVIS callout</span>}
+                {ruleCalls.length > 0 && <span><i className="dash" style={{ borderColor: C.violet }} />MAVIS callout for this rule ({s1(ruleCalls[0].t)})</span>}
                 <span><i className="dash" style={{ borderColor: C.green }} />back within limits ({s1(a.breach.dur_s)})</span>
               </div>
             </section>
@@ -179,14 +167,6 @@ export default function IncidentView({ resultId, index, onClose, onWatch, debrie
                 ? `${a.clock.corrected ? "corrected" : "off by"} ${Math.abs(a.clock.offset_s || 0).toFixed(2)} s` : "not measured"} />
             </section>
 
-            {a.context.callouts.length > 0 && (
-              <section className="inc-calls">
-                <h3>MAVIS in this window</h3>
-                {a.context.callouts.map((c, i) => (
-                  <div key={i}><span className="rc-muted">{s1(c.t)}</span> {c.who === "trainee" ? "Trainee: " : ""}{c.message}</div>
-                ))}
-              </section>
-            )}
             {a.rule.source_quote && (
               <blockquote className="inc-quote">“{a.rule.source_quote}”{a.rule.source_page ? <span className="rc-muted"> p. {a.rule.source_page}</span> : null}</blockquote>
             )}

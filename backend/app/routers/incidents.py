@@ -100,7 +100,9 @@ async def load_incident(result_id: int, index: int, before: float | None = None,
                                "where session_id=$1 and ts between $2 and $3 order by ts", sid, lo, hi)
         zones = await conn.fetch("select name, x1, y1, x2, y2 from aoi_zones")
         try:
-            coaching = await conn.fetch("select ts, who, code, message from coaching_events "
+            # data: MAVIS's live rule alert (code SOP_RULE) names the rule it was about
+            coaching = await conn.fetch("select ts, who, code, message, data->>'rule_id' as rule_id, "
+                                        "data->>'title' as rule_title from coaching_events "
                                         "where session_id=$1 and ts between $2 and $3 order by ts", sid, lo, hi)
         except Exception:
             coaching = []

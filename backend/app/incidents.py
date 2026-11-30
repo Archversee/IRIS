@@ -279,7 +279,11 @@ def analyse(rule: dict, violation: dict, flight: list[dict], eye: list[dict], zo
     flaps = [p["flaps"] for p in pre_ctx if p["flaps"] is not None]
     flap_change = bool(flaps) and max(flaps) - min(flaps) >= 5
     phase_change = next((ph for ph in phases[1:] if onset - 10 <= ph["t"] <= 0), None)
-    calls = [{"t": round(_t(c["ts"]) - t0, 1), "who": c.get("who"), "code": c.get("code"), "message": c.get("message")}
+    calls = [{"t": round(_t(c["ts"]) - t0, 1), "who": c.get("who"), "code": c.get("code"), "message": c.get("message"),
+              # MAVIS's alert for this very rule (Review marks only that one on the chart)
+              "this_rule": c.get("code") == "SOP_RULE" and (
+                  (c.get("rule_id") is not None and rule.get("id") is not None and str(c["rule_id"]) == str(rule["id"]))
+                  or (c.get("rule_title") is not None and c.get("rule_title") == rule.get("title")))}
              for c in (coaching or []) if -pre_s <= _t(c["ts"]) - t0 <= (t1 - t0) + post_s]
     out["context"] = {"phases": phases, "turning": turning, "flap_change": flap_change,
                       "phase_change": phase_change, "callouts": calls}
