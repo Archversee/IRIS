@@ -69,7 +69,11 @@ class WhisperSTT:
             log.warning("faster-whisper unavailable: %s", e)
             return False
 
-    def transcribe(self, pcm: np.ndarray, language: str = "en") -> str:
+    def transcribe(self, pcm: np.ndarray, language: str = "en",
+                   prompt: str | None = None, wait: bool = True) -> str | None:
+        """prompt: replaces the configured initial_prompt for this clip. wait=False
+        (hands-free listening): None at once if another clip is being transcribed,
+        so always-on listening never makes push-to-talk queue behind it."""
         if not self.ensure() or self._model is None:
             return ""
         wav = np.asarray(pcm, dtype=np.float32).reshape(-1)
@@ -83,11 +87,15 @@ class WhisperSTT:
             condition_on_previous_text=False,
             without_timestamps=True,     # one short utterance: no timestamp tokens to decode
         )
-        if self.initial_prompt:
-            kw["initial_prompt"] = self.initial_prompt
-        with self._lock:
+        if prompt or self.initial_prompt:
+            kw["initial_prompt"] = prompt or self.initial_prompt
+        if not self._lock.acquire(blocking=wait):
+            return None
+        try:
             segments, _info = self._model.transcribe(wav, **kw)
             parts = [s.text.strip() for s in segments if s.text and s.text.strip()]
+        finally:
+            self._lock.release()
         dt = time.perf_counter() - t0
         log.info("whisper: %.1fs audio -> %.2fs compute (%s)",
                  wav.size / TARGET_SR, dt, getattr(self, "_device_used", "?"))

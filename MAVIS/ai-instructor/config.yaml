@@ -75,6 +75,10 @@ voice:
     Student pilot asking questions during circuit training.
     Flaps, rudder, throttle, ailerons, stick, yoke, downwind, base leg,
     final approach, crosswind, airspeed, altitude, heading, runway, pattern.
+  # Hands-free (the ear button in the instructor chat): say "Hey Mavis, <question>",
+  # or "Hey Mavis", wait for the chime, then ask within wake_followup_seconds
+  wake_word: mavis
+  wake_followup_seconds: 8
   speaker_threshold: 0.35  # ECAPA cosine accept threshold (tune on device)
   enrol_seconds: 10        # UI capture length
   enrol_min_seconds: 2.0   # reject shorter / quieter captures

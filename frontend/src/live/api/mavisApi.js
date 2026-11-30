@@ -60,6 +60,17 @@ export const mavisApi = {
     if (name) fd.append("name", name);
     return req("/voice/ptt", { method: "POST", body: fd, signal });
   },
+  // Hands-free: one utterance the tablet heard -> MAVIS checks for "Hey Mavis".
+  // armed: the wake phrase was just heard on its own, so this is the question.
+  // -> {ok, text} | {ok, wake: true} | {ok: false, reason: no_wake | busy | ...}
+  voiceWake: (blob, { armed = false, name = "", signal } = {}) => {
+    const fd = new FormData();
+    fd.append("audio", blob, "wake.wav");
+    if (armed) fd.append("armed", "1");
+    if (name) fd.append("name", name);
+    return req("/voice/wake", { method: "POST", body: fd, signal });
+  },
+  voiceConfig: () => req("/voice/config"),
   // On-demand TTS narration for one reading-lesson checkpoint -> {ok, url}
   readingSay: (id, lesson) => postJson("/reading/say", { id, lesson }),
   // {stem: "/media/filename.ext"} for whichever of splash-bg/menu-bg/

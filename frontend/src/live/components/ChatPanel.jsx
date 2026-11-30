@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { mavisApi } from "../api/mavisApi.js";
 import { recordMicWav, VOICE_REASONS } from "../voice/recordWav.js";
+import { useHandsFree } from "../hooks/useHandsFree.js";
 
 // MAVIS tags transcript lines who: "instructor" (its own callouts/replies)
 // or who: "trainee" (what the pilot typed/said) -- see coach/llm_coach.py's
@@ -15,7 +16,8 @@ function timeOf(t) {
 // Typed chat plus push-to-talk: hold the mic button (or the joystick's PTT
 // button, joyPtt = state.ctrl.ptt) and speak -- MAVIS transcribes it and
 // handles it exactly like typed text ("make it night", "can we get some rain").
-export default function ChatPanel({ transcript, chatEnabled, joyPtt = false, speakerName = "" }) {
+// Or hands-free: turn on the ear button and say "Hey Mavis, ..." (hooks/useHandsFree.js).
+export default function ChatPanel({ transcript, chatEnabled, joyPtt = false, speakerName = "", mavisSpeaking = false }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [talking, setTalking] = useState(false);
@@ -25,6 +27,14 @@ export default function ChatPanel({ transcript, chatEnabled, joyPtt = false, spe
   const statusTimer = useRef(null);
   const listRef = useRef(null);
   const lines = transcript || [];
+  const handsFree = useHandsFree({ paused: talking, mavisSpeaking, speakerName, onError: (m) => showError(m) });
+  const hfTitle = {
+    off: "Hands-free: tap, then say \u201cHey Mavis\u201d followed by your question",
+    starting: "Hands-free: opening the microphone\u2026",
+    listening: "Hands-free is on: say \u201cHey Mavis\u201d, then your question (tap to turn off)",
+    armed: "Listening\u2026 ask your question",
+    error: micError || "Hands-free couldn't start",
+  }[handsFree.status];
 
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
@@ -142,12 +152,30 @@ export default function ChatPanel({ transcript, chatEnabled, joyPtt = false, spe
 
       <div className="mavis-chat__input">
         <input
-          placeholder={disabled ? "Chat disabled in this mode" : "Ask MAVIS something…"}
+          placeholder={disabled ? "Chat disabled in this mode"
+            : handsFree.status === "armed" ? "Listening… ask your question"
+            : handsFree.on ? "Say \u201cHey Mavis…\u201d or type" : "Ask MAVIS something…"}
           value={text}
           disabled={disabled}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && send()}
         />
+        <button
+          type="button"
+          className={"mavis-chat__mic mavis-chat__wake" + (handsFree.status === "armed" ? " is-hot"
+            : handsFree.on ? " is-on" : handsFree.status === "error" ? " is-error" : "")}
+          title={hfTitle}
+          aria-label={handsFree.on ? "Turn hands-free off" : "Turn hands-free on (Hey Mavis)"}
+          aria-pressed={handsFree.on}
+          disabled={disabled}
+          onClick={handsFree.toggle}
+        >
+          {/* an ear: listening for "Hey Mavis" */}
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M6 8.5a6 6 0 0 1 12 0c0 3.5-3.5 4.5-3.5 8a3.5 3.5 0 0 1-7 0" /><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 1.5-1.5 2-1.5 3.5" />
+          </svg>
+        </button>
         <button
           type="button"
           className={"mavis-chat__mic" + (talking ? " is-hot" : micError ? " is-error" : "")}

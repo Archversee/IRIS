@@ -3,6 +3,8 @@ accepts typed Q&A, voice enrolment / PTT, and presenter demo actions."""
 from __future__ import annotations
 import asyncio
 import logging
+import re
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, UploadFile, WebSocket, WebSocketDisconnect
@@ -296,6 +298,8 @@ def build_app(state: dict, actions: dict, media_dir: str, tts_dir: str = "",
             "enrol_min_seconds": enrol_min_s,
             "stt": bool(stt),
             "speaker": bool(voice_store),
+            "wake_word": str(vcfg.get("wake_word", "mavis")),
+            "wake_followup_seconds": float(vcfg.get("wake_followup_seconds", 8)),
         }
 
     @app.post("/voice/enrol")
@@ -373,6 +377,66 @@ def build_app(state: dict, actions: dict, media_dir: str, tts_dir: str = "",
             "similarity": sim,
             "verify": verify_reason,
         }
+
+    # Hands-free: the tablet listens all the time and posts each stretch of speech it
+    # hears. Only speech that starts with "Hey Mavis" goes to the chat; "Hey Mavis" on
+    # its own arms the tablet, and it then posts the next utterance with armed=1 (the
+    # question, no wake phrase needed). Everything else is dropped without a word.
+    from voice.wake import match_wake, strip_wake
+    wake_name = str(vcfg.get("wake_word", "mavis")).strip().lower() or "mavis"
+    wake_prompt = (f"Hey {wake_name.title()}, " + (vcfg.get("stt_initial_prompt") or "")).strip()
+    last_wake = {"text": "", "t": 0.0}     # two tablets both listening: send a question once
+
+    @app.post("/voice/wake")
+    async def voice_wake(audio: UploadFile = File(...), name: str = Form(""),
+                         armed: str = Form("")):
+        if not stt:
+            return {"ok": False, "reason": "stt_unavailable"}
+        from voice.audio_util import prepare_utterance
+        data = await audio.read()
+        pcm, reason = prepare_utterance(data, min_s=0.3, min_voiced=0.05, min_rms=0.003)
+        if pcm is None:
+            return {"ok": False, "reason": reason or "bad_audio"}
+        loop = asyncio.get_running_loop()
+        try:
+            text = await asyncio.wait_for(loop.run_in_executor(
+                None, lambda: stt.transcribe(pcm, prompt=wake_prompt, wait=False)), timeout=30.0)
+        except asyncio.TimeoutError:
+            return {"ok": False, "reason": "stt_timeout"}
+        if text is None:                    # Whisper busy with push-to-talk / the other tablet
+            return {"ok": False, "reason": "busy"}
+        text = (text or "").strip()
+        is_armed = armed.strip() in ("1", "true", "yes")
+        if is_armed:
+            question = strip_wake(text, wake_name)
+        else:
+            heard, question = match_wake(text, wake_name)
+            if not heard:
+                log.debug("hands-free: no wake phrase in %r", text[:80])
+                return {"ok": False, "reason": "no_wake"}
+            if not question:
+                log.info("hands-free: wake phrase heard (%r), waiting for the question", text[:60])
+                return {"ok": True, "wake": True, "text": ""}
+        if not question:
+            return {"ok": False, "reason": "empty"}
+
+        sim = None
+        if voice_store and name.strip():
+            accepted, sim, _why = await loop.run_in_executor(None, voice_store.verify, name, pcm)
+            if not accepted:
+                log.info("hands-free REJECTED speaker=%r sim=%s", name.strip(),
+                         f"{sim:.3f}" if sim is not None else "-")
+                return {"ok": False, "reason": "speaker_reject", "similarity": sim}
+
+        question = question[:2000]
+        key = re.sub(r"[^a-z0-9]+", " ", question.lower()).strip()
+        now = time.time()
+        if key == last_wake["text"] and now - last_wake["t"] < 5.0:
+            return {"ok": True, "text": question, "duplicate": True}
+        last_wake.update(text=key, t=now)
+        log.info("hands-free%s: %r", " (armed)" if is_armed else "", question[:120])
+        asyncio.create_task(actions["chat"](question))
+        return {"ok": True, "text": question, "similarity": sim}
 
     # SOP upload -> LLM-drafted rules -> instructor verification -> aircraft
     # binding (sop/, docs/sop-rules.md). Optional: MAVIS runs without it if

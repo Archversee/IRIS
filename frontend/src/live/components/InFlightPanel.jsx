@@ -16,7 +16,7 @@ export default function InFlightPanel({ state, toolbar, onMainMenu, onDiscard, o
         <AvatarBox speaking={state?.speaking} />
         {/* plain push-to-talk: no speakerName, so MAVIS never gates the mic on an enrolled voice print */}
         <ChatPanel transcript={state?.transcript} chatEnabled={state?.session?.policy?.chat}
-          joyPtt={!!state?.ctrl?.ptt} />
+          joyPtt={!!state?.ctrl?.ptt} mavisSpeaking={!!state?.speaking} />
       </div>
 
       <div className="mavis-hud__right">

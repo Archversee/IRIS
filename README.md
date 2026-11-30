@@ -436,6 +436,24 @@ install it again. Without the certificate, Safari shows "This connection is
 not private"; don't tap through it, as the live page's connection to the
 sim may still fail.
 
+### 8.8 Talking to MAVIS hands-free ("Hey Mavis")
+
+There are three ways to ask MAVIS by voice: hold the mic button in the
+instructor chat, hold the joystick's push-to-talk button, or go hands-free.
+For hands-free, tap the **ear button** beside the mic once. It turns green and
+the device remembers the choice. Then, while flying:
+
+- *"Hey Mavis, what's my target speed on final?"* goes straight to MAVIS, or
+- *"Hey Mavis."* on its own. Wait for the rising chime (the ear turns orange),
+  then ask within 8 seconds. A falling chime means it stopped waiting.
+
+Anything not starting with "Hey Mavis" (ATC, reading a checklist aloud) is
+ignored. MAVIS stops listening while she is talking, so she doesn't hear
+herself. Put the mic close to you, ideally a headset, so the sim's engine
+noise isn't heard as speech. If two devices have hands-free on, a question
+is still only sent once. In `config.yaml`, `voice.wake_word` changes the
+name and `voice.wake_followup_seconds` changes the waiting time.
+
 ---
 
 ## 9. First start

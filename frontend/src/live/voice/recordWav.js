@@ -1,7 +1,7 @@
 // Push-to-talk recording for MAVIS's /voice/ptt (Whisper wants 16 kHz mono
 // WAV). Ported from the original MAVIS page's recordMicWav()/encodeWav().
 
-function encodeWav(samples, sampleRate) {
+export function encodeWav(samples, sampleRate) {
   const n = samples.length;
   const buf = new ArrayBuffer(44 + n * 2);
   const v = new DataView(buf);

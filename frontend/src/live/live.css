@@ -347,6 +347,8 @@
   animation: mavis-ptt-pulse 1.2s infinite;
 }
 .mavis-chat__mic:disabled { opacity: 0.4; }
+/* hands-free on, waiting for "Hey Mavis" (armed = .is-hot, like push-to-talk) */
+.mavis-chat__wake.is-on { color: #2ecc71; border-color: #2ecc71; box-shadow: 0 0 0 2px rgba(46, 204, 113, 0.18); }
 @keyframes mavis-ptt-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(255, 159, 67, 0.45); }
   50% { box-shadow: 0 0 0 7px rgba(255, 159, 67, 0); }
