@@ -4,6 +4,6 @@ axes:
   roll: 0
   pitch: 1
 buttons:
-  ptt: 2        # push-to-talk. Counted from 0, so Windows' "Button 3"; Windows' "Button 2" is 1.
+  ptt: 1        # push-to-talk. Counted from 0, so Windows' "Button 3"; Windows' "Button 2" is 1.
                 # Find yours: python tools/hid_forwarder.py --find-button
 invert: { pitch: false, roll: false }
