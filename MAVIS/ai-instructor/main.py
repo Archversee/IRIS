@@ -80,7 +80,8 @@ async def amain(cfg):
     hid = None
     mode = cfg["input"].get("mode", "none")
     if mode == "local_hid":
-        hid = HIDInput([load_yaml(p) for p in cfg["input"]["profiles"]])
+        hid = HIDInput([load_yaml(p) for p in cfg["input"]["profiles"]],
+                       axes=bool(cfg["input"].get("axes", True)))
         hid.connect()
     elif mode == "udp":
         from adapters.input_udp import UDPInput

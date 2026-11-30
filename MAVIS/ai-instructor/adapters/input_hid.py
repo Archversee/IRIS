@@ -26,8 +26,11 @@ class ControlSample:
 
 
 class HIDInput:
-    def __init__(self, profiles: list[dict]):
+    def __init__(self, profiles: list[dict], axes: bool = True):
+        """axes=False: buttons only (the push-to-talk button). Scoring and the flight
+        recording then keep using the sim's own control positions."""
         self.profiles = profiles
+        self.use_axes = axes
         self.map = []      # (joystick, logical_name, axis_idx, sign)
         self.btn_map = []  # (joystick, logical_name, button_idx) e.g. ptt
         self.ok = False
@@ -46,7 +49,7 @@ class HIDInput:
             for prof in self.profiles:
                 if prof["match"]["name_contains"].lower() in js.get_name().lower():
                     inv = prof.get("invert", {})
-                    for logical, axis in prof["axes"].items():
+                    for logical, axis in (prof.get("axes") or {}).items() if self.use_axes else ():
                         sign = -1.0 if inv.get(logical) else 1.0
                         self.map.append((js, logical, axis, sign))
                     for logical, btn in (prof.get("buttons") or {}).items():
@@ -59,7 +62,9 @@ class HIDInput:
         if not self.ok:
             return ControlSample()
         self._pygame.event.pump()
-        s = ControlSample(available=True)
+        # available = stick positions are real (scoring uses them in place of the
+        # sim's); a buttons-only setup must not claim that with zeros
+        s = ControlSample(available=bool(self.map))
         for js, logical, axis, sign in self.map:
             try:
                 v = js.get_axis(axis) * sign

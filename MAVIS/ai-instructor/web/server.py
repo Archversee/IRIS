@@ -334,6 +334,18 @@ def build_app(state: dict, actions: dict, media_dir: str, tts_dir: str = "",
             "playback_wav_b64": sample_b64,
         }
 
+    recent_voice = {"text": "", "t": 0.0}
+
+    def repeat_question(text: str) -> bool:
+        """The tablet and the sim PC's browser both heard it (the joystick button
+        records on every open live page, hands-free listens on each): send once."""
+        key = re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+        now = time.time()
+        if key == recent_voice["text"] and now - recent_voice["t"] < 5.0:
+            return True
+        recent_voice.update(text=key, t=now)
+        return False
+
     @app.post("/voice/ptt")
     async def voice_ptt(audio: UploadFile = File(...), name: str = Form("")):
         if not stt:
@@ -370,6 +382,8 @@ def build_app(state: dict, actions: dict, media_dir: str, tts_dir: str = "",
         if not text:
             return {"ok": False, "reason": "empty", "similarity": sim}
         text = text.strip()[:2000]
+        if repeat_question(text):
+            return {"ok": True, "text": text, "duplicate": True}
         asyncio.create_task(actions["chat"](text))
         return {
             "ok": True,
@@ -385,7 +399,6 @@ def build_app(state: dict, actions: dict, media_dir: str, tts_dir: str = "",
     from voice.wake import match_wake, strip_wake
     wake_name = str(vcfg.get("wake_word", "mavis")).strip().lower() or "mavis"
     wake_prompt = (f"Hey {wake_name.title()}, " + (vcfg.get("stt_initial_prompt") or "")).strip()
-    last_wake = {"text": "", "t": 0.0}     # two tablets both listening: send a question once
 
     @app.post("/voice/wake")
     async def voice_wake(audio: UploadFile = File(...), name: str = Form(""),
@@ -439,11 +452,8 @@ def build_app(state: dict, actions: dict, media_dir: str, tts_dir: str = "",
                 return {"ok": False, "reason": "speaker_reject", "similarity": sim}
 
         question = question[:2000]
-        key = re.sub(r"[^a-z0-9]+", " ", question.lower()).strip()
-        now = time.time()
-        if key == last_wake["text"] and now - last_wake["t"] < 5.0:
+        if repeat_question(question):
             return {"ok": True, "text": question, "duplicate": True}
-        last_wake.update(text=key, t=now)
         log.info("hands-free%s: %r (%s)", " (armed)" if is_armed else "", question[:120], timing)
         asyncio.create_task(actions["chat"](question))
         return {"ok": True, "text": question, "similarity": sim}
