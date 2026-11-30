@@ -22,8 +22,8 @@ export function useHandsFree({ paused = false, mavisSpeaking = false, speakerNam
   const armedUntil = useRef(0);
   const armTimer = useRef(null);
   const chimeUntil = useRef(0);
-  const chain = useRef(Promise.resolve());
-  const pending = useRef(0);
+  const queue = useRef([]);                     // clips heard while one is with MAVIS
+  const sending = useRef(false);
   const followupMs = useRef(8000);
   const startingRef = useRef(false);
   const face = useFace();                       // MAVIS's voice playing in this browser
@@ -47,12 +47,14 @@ export function useHandsFree({ paused = false, mavisSpeaking = false, speakerNam
     if (listenerRef.current) setStatus("listening");
   }, [chime]);
 
-  const handle = useCallback(async (blob, startedAt) => {
+  const handle = useCallback(async ({ blob, startedAt, endedAt }) => {
     const armed = startedAt <= armedUntil.current;
     const ac = new AbortController();
     const t = setTimeout(() => ac.abort(), 45000);
     try {
-      const j = await mavisApi.voiceWake(blob, { armed, name: nameRef.current, signal: ac.signal });
+      const j = await mavisApi.voiceWake(blob, {
+        armed, name: nameRef.current, signal: ac.signal, waitedMs: Math.max(0, Date.now() - endedAt),
+      });
       if (!listenerRef.current) return;
       if (j?.ok && j.wake) {
         chime([660, 990]);
@@ -71,15 +73,28 @@ export function useHandsFree({ paused = false, mavisSpeaking = false, speakerNam
     finally { clearTimeout(t); }
   }, [chime, disarm]);
 
-  const onUtterance = useCallback((blob, { startedAt }) => {
-    if (pending.current >= 2) return;          // Whisper falling behind: drop, don't pile up
-    pending.current += 1;
-    chain.current = chain.current
-      .then(() => handle(blob, startedAt))
-      .finally(() => { pending.current -= 1; });
+  // One clip with MAVIS at a time. If more pile up behind it (cockpit noise picked
+  // up just before the question), the oldest go: the newest is what was just said,
+  // and it must not wait behind stale noise. Two are kept, so a bare "Hey Mavis"
+  // and the question after it both still get through.
+  const pump = useCallback(async () => {
+    if (sending.current) return;
+    sending.current = true;
+    try {
+      while (queue.current.length) await handle(queue.current.shift());
+    } finally {
+      sending.current = false;
+    }
   }, [handle]);
 
+  const onUtterance = useCallback((blob, { startedAt, endedAt }) => {
+    queue.current.push({ blob, startedAt, endedAt });
+    while (queue.current.length > 2) queue.current.shift();
+    pump();
+  }, [pump]);
+
   const stop = useCallback(() => {
+    queue.current = [];
     clearTimeout(armTimer.current);
     armedUntil.current = 0;
     listenerRef.current?.stop();

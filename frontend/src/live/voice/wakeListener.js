@@ -9,7 +9,8 @@ import { encodeWav } from "./recordWav.js";
 
 const PREROLL_MS = 450;     // kept from before speech starts: the "h" of "hey"
 const START_MS = 110;       // this long above the start level counts as speech
-const END_QUIET_MS = 850;   // this much quiet ends an utterance
+const END_QUIET_MS = 650;   // this much quiet ends an utterance (push-to-talk ends on release;
+                            // much shorter and a breath mid-question splits it in two)
 const MIN_VOICED_MS = 250;  // shorter blips (a click, a cough) are not sent
 const RESUME_HOLDOFF_MS = 450; // after a pause: the tail of MAVIS's sentence
 
@@ -41,11 +42,11 @@ function toWav16k(chunks, sr) {
  * Start listening. Call it from a tap/click the first time (iOS only lets an
  * audio engine made inside a gesture run). Resolves {stop, resume, chime, state}
  * or rejects with err.code mic_denied | mic_error | mic_insecure.
- *   onUtterance(blob, {startedAt, durationMs})  one stretch of speech
+ *   onUtterance(blob, {startedAt, endedAt, durationMs})  one stretch of speech
  *   isPaused()                                  checked every audio block
  *   onEnded()                                   the mic went away (unplugged)
  */
-export async function startWakeListener({ onUtterance, isPaused = () => false, onEnded = null, maxMs = 15000 }) {
+export async function startWakeListener({ onUtterance, isPaused = () => false, onEnded = null, maxMs = 12000 }) {
   if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("mic"), { code: "mic_insecure" });
   const AC = window.AudioContext || window.webkitAudioContext;
   let ctx = null;
@@ -123,7 +124,7 @@ export async function startWakeListener({ onUtterance, isPaused = () => false, o
       const done = seg;
       reset();
       if (done.voicedMs >= MIN_VOICED_MS) {
-        try { onUtterance(toWav16k(done.chunks, sr), { startedAt: done.startedAt, durationMs: done.ms }); }
+        try { onUtterance(toWav16k(done.chunks, sr), { startedAt: done.startedAt, endedAt: now, durationMs: done.ms }); }
         catch { /* the caller's problem; keep listening */ }
       }
     }

@@ -63,9 +63,10 @@ export const mavisApi = {
   // Hands-free: one utterance the tablet heard -> MAVIS checks for "Hey Mavis".
   // armed: the wake phrase was just heard on its own, so this is the question.
   // -> {ok, text} | {ok, wake: true} | {ok: false, reason: no_wake | busy | ...}
-  voiceWake: (blob, { armed = false, name = "", signal } = {}) => {
+  voiceWake: (blob, { armed = false, name = "", signal, waitedMs } = {}) => {
     const fd = new FormData();
     fd.append("audio", blob, "wake.wav");
+    if (waitedMs != null) fd.append("waited_ms", String(Math.round(waitedMs)));
     if (armed) fd.append("armed", "1");
     if (name) fd.append("name", name);
     return req("/voice/wake", { method: "POST", body: fd, signal });

@@ -70,10 +70,15 @@ class WhisperSTT:
             return False
 
     def transcribe(self, pcm: np.ndarray, language: str = "en",
-                   prompt: str | None = None, wait: bool = True) -> str | None:
+                   prompt: str | None = None, wait: bool = True,
+                   fast: bool = False) -> str | None:
         """prompt: replaces the configured initial_prompt for this clip. wait=False
         (hands-free listening): None at once if another clip is being transcribed,
-        so always-on listening never makes push-to-talk queue behind it."""
+        so always-on listening never makes push-to-talk queue behind it.
+        fast (hands-free): one decoding pass and a short answer. On cockpit noise
+        Whisper otherwise retries at up to 5 higher temperatures and can write out
+        a long made-up sentence, holding itself for seconds while the real
+        question waits."""
         if not self.ensure() or self._model is None:
             return ""
         wav = np.asarray(pcm, dtype=np.float32).reshape(-1)
@@ -87,6 +92,9 @@ class WhisperSTT:
             condition_on_previous_text=False,
             without_timestamps=True,     # one short utterance: no timestamp tokens to decode
         )
+        if fast:
+            kw["temperature"] = 0.0
+            kw["max_new_tokens"] = 96
         if prompt or self.initial_prompt:
             kw["initial_prompt"] = prompt or self.initial_prompt
         if not self._lock.acquire(blocking=wait):
