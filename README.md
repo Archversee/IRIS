@@ -177,6 +177,97 @@ cd MAVIS\ai-instructor
 cd ..\..
 ```
 
+#### 4.3.1 GPU PyTorch (needed for fast speech-to-text)
+
+`pip install -r requirements.txt` installs the **CPU-only** PyTorch build on
+Windows (SpeechBrain pulls it in). Whisper then runs on the CPU without any
+error. Each push-to-talk question takes 1-2 s with `small.en`, or about 10 s with
+a larger model, instead of well under a second. Replace it with the CUDA build.
+The RTX 5090 needs CUDA 12.8 (`cu128`) and an NVIDIA driver 570 or newer
+(https://www.nvidia.com/drivers):
+
+```powershell
+cd MAVIS\ai-instructor
+.venv\Scripts\pip uninstall -y torch torchaudio
+.venv\Scripts\pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+.venv\Scripts\pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
+.venv\Scripts\python -c "import torch, ctranslate2; print('torch cuda:', torch.cuda.is_available()); print('ctranslate2 GPUs:', ctranslate2.get_cuda_device_count())"
+cd ..\..
+```
+
+The last line must print `torch cuda: True` and `ctranslate2 GPUs: 1` (or
+more). The second install line adds the CUDA libraries that faster-whisper
+(CTranslate2) needs. Other builds are listed at
+https://pytorch.org/get-started/locally/ (Windows, Pip, CUDA 12.8).
+
+#### 4.3.2 Whisper model (speech-to-text)
+
+MAVIS uses [faster-whisper](https://github.com/SYSTRAN/faster-whisper). The
+model is `voice.stt_model` in `config.yaml`:
+
+| `stt_model` | Accuracy | Time per question on the GPU | GPU memory |
+|---|---|---|---|
+| `small.en` | Good on clear English | ~0.2-0.3 s | ~1 GB |
+| `medium.en` | Better with noise and accents | ~0.4-0.8 s | ~2-2.5 GB |
+| **`large-v3-turbo`** (recommended) | Close to `large-v3` | ~0.4-0.7 s | ~2 GB |
+| `large-v3` | Best, but adds little for short English questions | ~1-1.5 s | ~4-5 GB |
+
+`small.en` is measured on the RTX 5090. The other times are estimates. On the
+CPU, anything larger than `small.en` takes about 10 s per question, so only use
+a larger model when the GPU check in §4.3.1 passes. `large-v3-turbo` is
+multilingual, but MAVIS always transcribes as English.
+
+**Changing the model:**
+
+1. `large-v3-turbo` needs faster-whisper **1.1 or newer**. Older versions
+   don't recognise the name, and then Whisper doesn't load and voice input is
+   off until MAVIS restarts. Check the installed version and upgrade it if
+   needed. Editing `requirements.txt` on its own installs nothing.
+
+   ```powershell
+   cd MAVIS\ai-instructor
+   .venv\Scripts\pip show faster-whisper
+   .venv\Scripts\pip install -U "faster-whisper>=1.1"
+   ```
+
+2. Set `stt_model: large-v3-turbo` in `config.yaml`.
+3. Download the model once (about 1.6 GB, with a progress bar), so the first
+   start doesn't have to:
+
+   ```powershell
+   .venv\Scripts\python -c "from faster_whisper import WhisperModel; WhisperModel('large-v3-turbo', device='cuda', compute_type='float16'); print('loaded OK')"
+   cd ..\..
+   ```
+
+   It is saved in `C:\Users\<user>\.cache\huggingface\hub\models--mobiuslabsgmbh--faster-whisper-large-v3-turbo`.
+4. **Restart MAVIS**, because `config.yaml` is only read at startup. Whisper
+   loads about a minute after start, once the voice has warmed up.
+
+**No internet on the sim PC:** on another PC, download every file from
+https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo (the
+*Files* tab, or `git clone` with Git LFS) into a folder. Copy the folder over
+and give its path as the model, for example
+`stt_model: 'C:\models\faster-whisper-large-v3-turbo'`.
+
+**Check it's on the GPU:** the MAVIS console shows
+
+```
+Whisper model large-v3-turbo on cuda (float16)
+whisper: 2.9s audio -> 0.45s compute (cuda/float16)
+```
+
+after the first spoken question.
+
+- **`cpu` instead of `cuda`:** do §4.3.1. MAVIS also falls back to the CPU
+  when the GPU runs out of memory.
+- **`faster-whisper unavailable: Invalid model size`:** faster-whisper is
+  older than 1.1 (step 1).
+- **Answers slower than before:** while flying, run `ollama ps`. The coach
+  model must still show `100% GPU`. If it doesn't, MSFS, Ollama and Whisper
+  together are using too much of the GPU. Go back to `small.en`.
+
+To undo, set `stt_model: small.en` again.
+
 ### 4.4 Proxy
 
 ```powershell
@@ -207,6 +298,7 @@ cd ..
 | `sop.ollama_url`, `debrief.ollama_url` | Same Ollama as above |
 | `coach.model`, `sop.model`, `debrief.model` | Models you have pulled in Ollama (§6.2) |
 | `voice.output` | `tablet` (the voice plays in every browser on the live page) or `sim_pc` (PC speakers only) |
+| `voice.stt_model` | The Whisper speech-to-text model: `large-v3-turbo` (recommended, GPU) or `small.en` (fast, or when running on the CPU). See §4.3.2 |
 | `instructor.pin` | The PIN for the first instructor account seeded on first run |
 | `sop.tesseract_cmd` | `C:/Program Files/Tesseract-OCR/tesseract.exe` if Tesseract isn't on PATH |
 

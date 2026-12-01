@@ -67,8 +67,9 @@ voice:
   rate: 175                # pyttsx3 words/min
   sapi_voice: zira|female  # pyttsx3 fallback: prefer female Windows voice
   # --- STT / speaker enrolment (local; tablet mic) ---
-  stt_model: small.en      # faster-whisper: base.en | small.en (fast, English) | medium | large-v3
+  stt_model: small.en      # faster-whisper: base.en | small.en (fast, English) | medium.en | large-v3-turbo | large-v3
                            # small.en ~0.2 s on the GPU, ~1-2 s on the CPU; medium ~10 s on the CPU
+                           # large-v3-turbo: best choice on the GPU, needs faster-whisper 1.1+ (README §4.3.2)
   stt_device: auto         # auto | cuda | cpu (falls back to cpu if the GPU fails)
   stt_compute: auto        # auto | float16 | int8 | float32  (auto: float16 GPU, int8 CPU)
   stt_cpu_threads: 4       # when on the CPU (0 = all cores)
