@@ -19,6 +19,7 @@ import ctypes
 import logging
 import sys
 import threading
+import time
 from ctypes import wintypes
 
 from fastapi import APIRouter, HTTPException
@@ -38,6 +39,11 @@ except Exception as e:  # not Windows / package missing -- screens just show as 
     log.warning("window capture unavailable: %s", e)
 
 _FPS = 30
+# Windows drops every frame that arrives sooner than this after the last one
+# it delivered, so it's kept well under 1/_FPS: at 1/_FPS exactly, a sim
+# rendering at 35-50 fps had every other frame dropped (~17-25 fps, wobbling
+# with the sim's frame rate). The steady _FPS is paced in on_frame_arrived.
+_MIN_UPDATE_MS = 20
 _MAX_WIDTH = 1280      # frames are scaled down to this before encoding -- plenty for a monitor tile
 _JPEG_QUALITY = 70
 _BOUNDARY = "frame"
@@ -116,17 +122,31 @@ class _ScreenCapture:
 
     def _start(self, hwnd: int) -> None:
         cap = WindowsCapture(cursor_capture=False, draw_border=False,
-                             minimum_update_interval=int(1000 / _FPS), window_hwnd=hwnd)
+                             minimum_update_interval=_MIN_UPDATE_MS, window_hwnd=hwnd)
+        period = 1 / _FPS
+        next_due = 0.0
 
         @cap.event
         def on_frame_arrived(frame, control):
+            nonlocal next_due
             if not self.alive:
                 control.stop()
                 return
-            img = frame.frame_buffer[:, :, :3]
+            # Even _FPS out of whatever rate the window renders at: a frame
+            # is taken once it's (nearly) due, and the schedule advances by
+            # one period, so e.g. a 45 fps sim gives an even ~30, not 22.
+            now = time.monotonic()
+            if now < next_due - 0.004:
+                return
+            next_due = max(next_due + period, now - period)
+            # Scale the 4-channel frame as-is and drop alpha afterwards:
+            # slicing it to 3 channels first made OpenCV copy the whole
+            # full-size frame before resizing (23 ms vs 5 ms a frame at 4K).
+            img = frame.frame_buffer
             if frame.width > _MAX_WIDTH:
                 img = cv2.resize(img, (_MAX_WIDTH, round(frame.height * _MAX_WIDTH / frame.width)),
                                  interpolation=cv2.INTER_AREA)
+            img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
             ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, _JPEG_QUALITY])
             if ok:
                 self.jpeg = buf.tobytes()
