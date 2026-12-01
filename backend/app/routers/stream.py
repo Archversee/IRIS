@@ -38,6 +38,7 @@ safety net, not a competing source of truth.
                                          (SimConnect close, OBS stop, CSV
                                          batch-upload) instead of being killed.
 """
+import asyncio
 import json
 import logging
 import time
@@ -63,11 +64,30 @@ _BACKLOG_SIZE = 20_000
 # module docstring); matches mavis_bridge.py's own flush cadence.
 _EYE_FLUSH_INTERVAL_S = 1.0
 
+# Messages a viewer may fall behind by before it's dropped (it reconnects and
+# starts over from a fresh backlog) -- tens of seconds at full eye rate.
+_SUBSCRIBER_QUEUE_MAX = 5_000
+
 _EYE_INSERT_SQL = (
     f"insert into eye_tracking_data ({', '.join(db.EYE_COLUMNS)}) "
     f"values ({', '.join(f'${i}' for i in range(1, len(db.EYE_COLUMNS) + 1))}) "
     "on conflict (session_id, ts) do nothing"
 )
+
+
+class _Subscriber:
+    """One Live page connection. Producers only ever queue messages for it
+    (never await its socket), and its own task sends them, so a slow or
+    joining/leaving viewer can't stall or break the producers -- or the
+    other viewers. Two Live Monitor tabs used to do exactly that: _broadcast
+    awaited each socket while iterating the shared subscriber set, so a tab
+    connecting or closing mid-broadcast raised "Set changed size during
+    iteration" inside the producer."""
+    __slots__ = ("queue", "overflowed")
+
+    def __init__(self):
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.overflowed = False
 
 
 class _LiveBuffer:
@@ -79,7 +99,7 @@ class _LiveBuffer:
     def __init__(self):
         self.flight_samples: deque[dict] = deque(maxlen=_BACKLOG_SIZE)
         self.eye_samples: deque[dict] = deque(maxlen=_BACKLOG_SIZE)
-        self.subscribers: set[WebSocket] = set()
+        self.subscribers: set[_Subscriber] = set()
         self.flight_connected = False
         self.eye_connected = False
         # The producer socket itself (not just the `flight_connected` flag) --
@@ -147,15 +167,17 @@ def _drop_if_idle(session_id: UUID, buf: _LiveBuffer):
         _live.pop(str(session_id), None)
 
 
-async def _broadcast(buf: _LiveBuffer, message: dict):
-    dead = []
-    for ws in buf.subscribers:
-        try:
-            await ws.send_json(message)
-        except Exception:
-            dead.append(ws)
-    for ws in dead:
-        buf.subscribers.discard(ws)
+def _broadcast(buf: _LiveBuffer, message: dict) -> None:
+    # Synchronous on purpose: no await between a producer appending a sample
+    # to the backlog and queueing it here, so a viewer joining in between
+    # can't miss it or get it twice (see stream_subscriber).
+    for sub in list(buf.subscribers):
+        if sub.queue.qsize() >= _SUBSCRIBER_QUEUE_MAX:
+            buf.subscribers.discard(sub)
+            sub.overflowed = True
+            sub.queue.put_nowait(None)          # wakes its sender, which closes the socket
+        else:
+            sub.queue.put_nowait(message)
 
 
 def _sample_to_record(session_id: UUID, s: FlightSample) -> tuple:
@@ -209,7 +231,7 @@ async def stream_producer(websocket: WebSocket, session_id: UUID):
                 continue
             record = sample.model_dump(mode="json")
             buf.flight_samples.append(record)
-            await _broadcast(buf, {"type": "sample", "sample": record})
+            _broadcast(buf, {"type": "sample", "sample": record})
     except WebSocketDisconnect:
         pass
     finally:
@@ -244,7 +266,7 @@ async def eye_stream_producer(websocket: WebSocket, session_id: UUID):
             record = sample.model_dump(mode="json", exclude={"extra"})   # extra: stored, not shown live
             buf.eye_samples.append(record)
             buf.eye_row_buffer.append(_eye_sample_to_row(session_id, sample))
-            await _broadcast(buf, {"type": "eye_sample", "sample": record})
+            _broadcast(buf, {"type": "eye_sample", "sample": record})
             now = time.monotonic()
             if now - buf.last_eye_flush >= _EYE_FLUSH_INTERVAL_S:
                 buf.last_eye_flush = now
@@ -262,19 +284,44 @@ async def stream_subscriber(websocket: WebSocket, session_id: UUID):
     """Live page's feed: buffered backlog once, then a live push per new sample."""
     await websocket.accept()
     buf = _buffer(session_id)
-    buf.subscribers.add(websocket)
-    try:
-        await websocket.send_json({
-            "type": "backlog",
-            "samples": list(buf.flight_samples),
-            "eye_samples": list(buf.eye_samples),
-        })
+    sub = _Subscriber()
+    # Registered and snapshotted with no await in between: every sample is
+    # either in this backlog or queued after it, never both or neither.
+    buf.subscribers.add(sub)
+    backlog = {
+        "type": "backlog",
+        "samples": list(buf.flight_samples),
+        "eye_samples": list(buf.eye_samples),
+    }
+
+    async def send_loop():
+        # the only place this socket is written to, so the backlog always goes first
+        await websocket.send_json(backlog)
+        while (msg := await sub.queue.get()) is not None:
+            await websocket.send_json(msg)
+
+    async def receive_loop():
         while True:
             await websocket.receive_text()  # keep the socket open; client has nothing to say
-    except WebSocketDisconnect:
-        pass
+
+    tasks = [asyncio.create_task(send_loop()), asyncio.create_task(receive_loop())]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for t in done:
+            e = t.exception()
+            if e is not None and not isinstance(e, WebSocketDisconnect):
+                log.info("[stream] live viewer of %s dropped: %r", session_id, e)
+        if sub.overflowed:
+            log.info("[stream] live viewer of %s fell too far behind -- dropped (it reconnects)", session_id)
+            try:
+                await websocket.close()
+            except Exception:
+                pass
     finally:
-        buf.subscribers.discard(websocket)
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        buf.subscribers.discard(sub)
         _drop_if_idle(session_id, buf)
 
 
@@ -296,7 +343,7 @@ async def ingest_external_sample(session_id: UUID, record: dict) -> None:
                 _live.pop(sid, None)
     buf.last_external = now
     buf.flight_samples.append(record)
-    await _broadcast(buf, {"type": "sample", "sample": record})
+    _broadcast(buf, {"type": "sample", "sample": record})
 
 
 @router.post("/flight", status_code=202)
