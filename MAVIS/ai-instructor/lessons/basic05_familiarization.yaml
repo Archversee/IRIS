@@ -91,6 +91,7 @@ step_notes:
     title: Straight & level
     todo:
       - "Wings level, nose on the horizon"
+      - "Hold it steady for {hold_s} s"
     look: [attitude]
     layman: >-
       Straight and level: wings flat, nose on the horizon.
@@ -99,8 +100,8 @@ step_notes:
   TURN_LEFT:
     title: Gentle left turn
     todo:
-      - "Stick left, hold the bank"
-      - "Roll level after about 90°"
+      - "Stick left, hold {bank_lo}-{bank_hi}° of bank"
+      - "Roll level after about {turn_deg}°"
     look: [attitude, heading]
     layman: >-
       Gentle left turn: stick left to {bank_lo} to {bank_hi} degrees, then level out.
@@ -109,8 +110,8 @@ step_notes:
   TURN_RIGHT:
     title: Gentle right turn
     todo:
-      - "Stick right, hold the bank"
-      - "Roll level after about 90°"
+      - "Stick right, hold {bank_lo}-{bank_hi}° of bank"
+      - "Roll level after about {turn_deg}°"
     look: [attitude, heading]
     freeze: false
     layman: >-
@@ -121,7 +122,7 @@ step_notes:
     title: Climb
     todo:
       - "Throttle forward, nose up gently"
-      - "Level off at the top"
+      - "Level off at {alt_lo:,}-{alt_hi:,} ft"
     look: [airspeed, vsi]
     layman: >-
       Climb: throttle forward, nose up gently, {spd_lo} to {spd_hi} knots.
@@ -131,7 +132,7 @@ step_notes:
     title: Descend
     todo:
       - "Throttle back a little, nose down gently"
-      - "Level off at the bottom"
+      - "Level off at {alt_lo:,}-{alt_hi:,} ft"
     look: [altitude, vsi]
     freeze: false
     layman: >-

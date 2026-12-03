@@ -749,6 +749,7 @@ class FamiliarizationEngine:
                 "steep_bank_lo": _r(sb - 5, 5), "steep_bank_hi": _r(sb + 5, 5),
                 "steep_turn_deg": round(sdeg),
                 "bank_lo": _r(self.bank - 5, 5), "bank_hi": _r(self.bank + 5, 5),
+                "turn_deg": round(self.turn_deg),
                 "climb_lo": _r(self.climb_ft - 100, 100), "climb_hi": _r(self.climb_ft + 100, 100),
                 "descend_lo": _r(self.descend_ft - 100, 100),
                 "descend_hi": _r(self.descend_ft + 100, 100),
@@ -1196,8 +1197,9 @@ class FamiliarizationEngine:
             want = -1.0 if p == "TURN_LEFT" else 1.0
             turned = max(0.0, self._turned * want)
             need = self.turn_deg - 20
+            # "about 90\u00b0": the same words as the to-do line (done from need)
             return [{"label": "Turned", "now": f"{_r(turned, 5)}\u00b0",
-                     "target": f"{need:.0f}\u2013{self.turn_deg:.0f}\u00b0", "pct": min(1.0, turned / need)},
+                     "target": f"about {self.turn_deg:.0f}\u00b0", "pct": min(1.0, turned / need)},
                     {"label": "Bank", "now": f"{abs(tel.bank):.0f}\u00b0",
                      "target": f"{d['bank_lo']}\u2013{d['bank_hi']}\u00b0",
                      "ok": d["bank_lo"] - 2 <= abs(tel.bank) <= d["bank_hi"] + 2}]
@@ -1382,7 +1384,7 @@ class FamiliarizationEngine:
                 return [{"label": "Wings level", "now": f"{abs(tel.bank):.0f}\u00b0",
                          "target": "under 8\u00b0", "ok": abs(tel.bank) < 8}] + ([height_row] if height_row else [])
             rows = [{"label": "Turned", "now": f"{_r(self._progress, 5)}\u00b0",
-                     "target": f"{deg - 20:.0f}\u2013{deg:.0f}\u00b0",
+                     "target": f"about {deg:.0f}\u00b0",
                      "pct": min(1.0, self._progress / max(1.0, deg - 20))},
                     {"label": "Bank", "now": f"{abs(tel.bank):.0f}\u00b0",
                      "target": f"{d[k + 'bank_lo']}\u2013{d[k + 'bank_hi']}\u00b0",

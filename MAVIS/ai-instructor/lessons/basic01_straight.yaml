@@ -96,6 +96,7 @@ step_notes:
     title: Straight & level
     todo:
       - "Wings level, nose on the horizon"
+      - "Hold it steady for {hold_s} s"
     look: [attitude]
     layman: >-
       Straight and level: wings flat, nose on the horizon.
@@ -115,7 +116,7 @@ step_notes:
     title: Slow down
     todo:
       - "Throttle back a little"
-      - "Settle on the new speed"
+      - "Settle at {slow_lo}-{slow_hi} kt"
     look: [airspeed]
     layman: >-
       Throttle back a little and settle at {slow_lo} to {slow_hi} knots.
@@ -125,7 +126,7 @@ step_notes:
     title: Speed up
     todo:
       - "Throttle forward"
-      - "Settle on the new speed"
+      - "Settle at {fast_lo}-{fast_hi} kt"
     look: [airspeed]
     freeze: false
     layman: >-

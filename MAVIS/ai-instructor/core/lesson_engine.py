@@ -243,7 +243,7 @@ class LessonEngine:
             if fb:
                 lo, hi, aim = fb       # aim slides lower over the last stretch to the runway
                 return {"label": "Speed", "now": f"{tel.ias:.0f} kt",
-                        "target": f"aim {aim:.0f} kt ({lo:.0f}\u2013{hi:.0f})", "ok": lo <= tel.ias <= hi}
+                        "target": f"{aim:.0f} kt ({lo:.0f}\u2013{hi:.0f} ok)", "ok": lo <= tel.ias <= hi}
             spd = self.monitors.tgt_speed.get(self.detector.phase)
             if not spd:
                 return None

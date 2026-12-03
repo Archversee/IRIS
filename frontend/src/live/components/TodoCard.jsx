@@ -6,23 +6,41 @@
 // task out of MAVIS's spoken explanation. Driven by state.fam_todo
 // (FamiliarizationEngine.todo(), or LessonEngine.todo() for lessons with
 // todo_steps).
-// Every readout row is drawn the same way (MAVIS core/meters.py): label,
-// "now / target", and one status mark -- ✓ target met, • not yet, nothing
-// for a reference reading. A hint ("falling", "watch it rise") is shown muted.
+// Every readout is drawn the same way (MAVIS core/meters.py): a label with
+// one status mark (✓ target met, • not yet, nothing for a reference reading),
+// the live value large under "Now", what to aim for under "Aim", and a bar
+// when it's progress toward a goal (pct). A hint ("falling", "watch it
+// rise") takes the Aim slot, muted.
 function Meter({ m }) {
   const state = m.ok === true ? " is-ok" : m.ok === false ? " is-off" : "";
   return (
     <div className={"mavis-todo__meter" + state}>
-      <span className="mavis-todo__meter-label">{m.label}</span>
-      <span className="mavis-todo__meter-val">
-        <b>{m.now}</b>
-        {m.target ? <span className="mavis-todo__meter-of"> / {m.target}</span> : null}
-        {m.hint ? <span className="mavis-todo__meter-hint"> · {m.hint}</span> : null}
-      </span>
-      <span className="mavis-todo__status"
-        aria-label={m.ok === true ? "target met" : m.ok === false ? "not yet" : undefined}>
-        {m.ok === true ? "✓" : m.ok === false ? "•" : ""}
-      </span>
+      <div className="mavis-todo__meter-head">
+        <span className="mavis-todo__meter-label">{m.label}</span>
+        <span className="mavis-todo__status"
+          aria-label={m.ok === true ? "target met" : m.ok === false ? "not yet" : undefined}>
+          {m.ok === true ? "✓" : m.ok === false ? "•" : ""}
+        </span>
+      </div>
+      <div className="mavis-todo__meter-vals">
+        <div className="mavis-todo__meter-now">
+          <span className="mavis-todo__meter-cap">Now</span>
+          <b>{m.now}</b>
+        </div>
+        {(m.target || m.hint) && (
+          <div className="mavis-todo__meter-aim">
+            <span className="mavis-todo__meter-cap">{m.target ? "Aim" : "Watch"}</span>
+            {m.target
+              ? <span>{m.target}</span>
+              : <span className="mavis-todo__meter-hint">{m.hint}</span>}
+          </div>
+        )}
+      </div>
+      {typeof m.pct === "number" && (
+        <div className="mavis-todo__bar" aria-hidden="true">
+          <span style={{ width: `${Math.round(m.pct * 100)}%` }} />
+        </div>
+      )}
     </div>
   );
 }

@@ -83,6 +83,7 @@ step_notes:
     title: Straight & level
     todo:
       - "Wings level, nose on the horizon"
+      - "Hold it steady for {hold_s} s"
     look: [attitude]
     layman: >-
       First, straight and level: wings flat, nose on the horizon.
