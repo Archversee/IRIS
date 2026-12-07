@@ -78,7 +78,7 @@ function DebriefPanel({ sessionId, popped = false, onPop, onPutBack }) {
             <span className="spacer" />
             {popped ? (
               <button type="button" className="rc-btn rev-popbtn" onClick={onPutBack}
-                title="Close this window and put Debrief and SOP rule checks back on the Review page">⇲ Put back</button>
+                title="Close this window and pop Debrief and SOP rule checks back on the Review page">⇲ Pop back</button>
             ) : (
               <button type="button" className="rc-btn rev-popbtn" onClick={onPop}
                 title="Open Debrief and SOP rule checks in their own window, e.g. on another monitor">⧉ Pop out</button>

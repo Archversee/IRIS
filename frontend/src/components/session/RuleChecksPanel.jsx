@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../api/client.js";
 import { useAuth } from "../../auth/AuthContext.jsx";
@@ -74,13 +74,6 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
     setComment(evaluation?.instructor_comment || "");
   }, [evaluation?.id, evaluation?.instructor_comment]);
 
-  const run = useCallback(async (label, fn) => {
-    setBusy(label); setErr("");
-    try { await fn(); await reload(); }
-    catch (e) { setErr(e.detail || e.message || String(e)); }
-    finally { setBusy(""); }
-  }, [reload]);
-
   // Signing off finishes this flight's review: back to Sessions to pick the next one.
   const signOff = async () => {
     setBusy("Signing…"); setErr("");
@@ -124,7 +117,7 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
     <>
     {incident && (
       <IncidentView resultId={incident.resultId} index={incident.index} onClose={() => setIncident(null)}
-        onWatch={(epoch) => { setIncident(null); playFrom(Math.max(0, toT(epoch))); }} />
+        onWatch={(epoch) => playFrom(Math.max(0, toT(epoch)))} />
     )}
     <div className="rc-pane" role="region" aria-label="SOP rule checks">
       <div className="rc-head">
@@ -256,9 +249,9 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
               {busy === "Signing…" ? busy : evaluation.signed_off_at ? "Update sign-off" : "Sign off results"}
             </button>
             {evaluation.signed_off_at && (
-              <button className="rc-btn" disabled={!!busy}
-                onClick={() => run("Reopening…", () => api.signOffRules(sessionId, { signed_off: false }))}>
-                Reopen
+              <button className="rc-btn" disabled={!!busy} onClick={() => nav("/sessions")}
+                title="Back to Sessions without changing the sign-off">
+                Go back
               </button>
             )}
           </div>
@@ -348,11 +341,13 @@ function RuleRow({ r, isInstructor, toT, watch, onSaved, onAnalyse }) {
                 <b>{x.peak_text}</b>
                 {x.dur_s != null && <span className="rc-muted"> · {x.dur_s.toFixed(0)} s</span>}
               </span>
-              <button className="rc-vbtn" onClick={() => watch(x.t0)} title="Jump to this moment and play">▶ Watch</button>
-              {/* eye-tracking rules: no flight value to analyse, Watch shows the moment */}
-              {r.kind !== "gaze" && (
+              {/* Analyse opens the close-up, whose Watch buttons play the moment; eye-tracking
+                  rules have no flight value to analyse, so they keep a plain Watch */}
+              {r.kind !== "gaze" ? (
                 <button className="rc-vbtn rc-vbtn--why" onClick={() => onAnalyse(i)}
                   title="The 30 s before and after: what led to it and how it was corrected">Analyse</button>
+              ) : (
+                <button className="rc-vbtn" onClick={() => watch(x.t0)} title="Jump to this moment and play">▶ Watch</button>
               )}
             </li>
           ))}

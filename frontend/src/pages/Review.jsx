@@ -114,7 +114,7 @@ export default function Review() {
   const dockSlots = (
     <>
       <div id="rev-dock-debrief" className={"rev-dock__slot" + (flash === "debrief" ? " is-flash" : "")}>
-        {/* the Pop out / Put back button sits on the Debrief pane, so it's clear what moves */}
+        {/* the Pop out / Pop back button sits on the Debrief pane, so it's clear what moves */}
         <DebriefPanel sessionId={id} popped={!!popout} onPop={onPop} onPutBack={putBack} />
       </div>
       <div id="rev-dock-rules" className={"rev-dock__slot" + (flash === "rules" ? " is-flash" : "")}>
@@ -152,7 +152,7 @@ export default function Review() {
           {/* popped out: the Debrief pane (and its button) is in the other window, so offer the way back here */}
           {popout && (
             <button type="button" className="rc-chip rev-putback" onClick={putBack}
-              title="Close the other window and put Debrief and SOP rule checks back on this page">⇲ Put back Debrief &amp; SOP</button>
+              title="Close the other window and pop Debrief and SOP rule checks back on this page">⇲ Pop back Debrief &amp; SOP</button>
           )}
         </div>
 
