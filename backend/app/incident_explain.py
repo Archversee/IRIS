@@ -27,10 +27,10 @@ import yaml
 
 from . import db
 from .config import settings
-from .units import standard_units
+from .units import number_digits, standard_units
 
 log = logging.getLogger(__name__)
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
 
 # Small, curated, instructor-editable. Keep it about HOW to read the facts --
 # the facts themselves come from the analysis.
@@ -61,6 +61,7 @@ STRICT RULES:
 - 4 to 7 sentences, no headings, no bullet lists, no markdown.
 - Units in full words: knots (never kt), feet (never ft), degrees (never deg or °), feet per minute
   (never fpm), seconds, percent.
+- Numbers in digits, with decimals: 4.5 seconds, 12 knots (never "four and a half seconds" or "twelve knots").
 - Structure: what happened -> the most likely reason (perceive / comprehend / act / handling) -> what went
   well, if anything -> one concrete thing to practise.
 - Calm, specific, encouraging. No blame."""
@@ -280,7 +281,7 @@ async def ask_model(messages: list[dict]) -> tuple[str, str, bool]:
                 continue
             if not text:
                 raise RuntimeError("The model returned an empty answer")
-            return standard_units(text), d["model"], bool(msg.get("thinking"))
+            return standard_units(number_digits(text)), d["model"], bool(msg.get("thinking"))
 
 
 async def explain(a: dict) -> dict:
@@ -308,7 +309,10 @@ create table if not exists incident_explanations (
 );
 create index if not exists incident_explanations_result on incident_explanations (result_id, idx, created_at desc);
 alter table incident_explanations add column if not exists pre_s real;
-alter table incident_explanations add column if not exists post_s real
+alter table incident_explanations add column if not exists post_s real;
+alter table incident_explanations add column if not exists original_text text;
+alter table incident_explanations add column if not exists edited_by text;
+alter table incident_explanations add column if not exists edited_at timestamptz
 """
 
 

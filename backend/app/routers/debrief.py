@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 from .. import access, db
 from ..flight_summary import PROMPT_VERSION, build_facts, build_messages, split_sections
 from ..incident_explain import ModelTimeout, ask_model, debrief_settings, unsupported_numbers
+from ..units import number_digits
 from ..progress import pilot_of
 from .incidents import cached_findings, write_note
 from .progress import _stats, _version
@@ -59,7 +60,10 @@ create table if not exists flight_summaries (
     rated_by       text,
     rated_at       timestamptz
 );
-create index if not exists flight_summaries_session on flight_summaries (session_id, created_at desc)
+create index if not exists flight_summaries_session on flight_summaries (session_id, created_at desc);
+alter table flight_summaries add column if not exists original_text text;
+alter table flight_summaries add column if not exists edited_by text;
+alter table flight_summaries add column if not exists edited_at timestamptz
 """
 
 
@@ -82,9 +86,11 @@ def _row(r) -> dict | None:
         return None
     d = dict(r)
     d["facts"] = _j(d.get("facts"))
-    for k in ("created_at", "rated_at"):
+    for k in ("created_at", "rated_at", "edited_at"):
         d[k] = d[k].isoformat() if d.get(k) else None
     d["session_id"] = str(d["session_id"])
+    if not d.get("edited_at"):          # written before numbers were put in digits: "four and a half" -> 4.5
+        d["text"] = number_digits(d["text"])
     d["sections"] = split_sections(d["text"])
     return d
 
@@ -199,9 +205,13 @@ async def _missing_notes(sid: UUID, limit: int) -> list[tuple[int, int]]:
 async def _summary_needed(conn, sid: UUID) -> bool:
     """No summary yet, or the latest one was written before the flight's latest
     rule check / before it ended (written early, or the pilot pressed Fly again)."""
-    last = await conn.fetchval("select max(created_at) from flight_summaries where session_id=$1", sid)
-    if last is None:
+    latest = await conn.fetchrow("select created_at, edited_at from flight_summaries where session_id=$1 "
+                                 "order by created_at desc limit 1", sid)
+    if latest is None:
         return True
+    if latest["edited_at"] is not None:     # the instructor's own words: never written over automatically
+        return False
+    last = latest["created_at"]
     newer = await conn.fetchval(
         "select greatest((select max(created_at) from flight_evaluations where session_id=$1), "
         "(select ended_at from sessions where id=$1))", sid)
@@ -394,4 +404,28 @@ async def rate_summary(summary_id: int, body: RatingIn, user: dict = Depends(req
             summary_id, body.rating, (body.note or "").strip() or None, user.get("full_name") or user.get("username"))
     if row is None:
         raise HTTPException(404, "No such summary")
+    return _row(row)
+
+
+class TextIn(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+
+
+@router.put("/flight-summaries/{summary_id}/text")
+async def edit_summary(summary_id: int, body: TextIn, user: dict = Depends(require_instructor)):
+    """Instructor's edit of the debrief: replaces the text the trainee sees (the model's first
+    version is kept in original_text) and stops the background job writing over it."""
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(400, "The debrief can't be empty")
+    async with db.acquire() as conn:
+        sid = await conn.fetchval("select session_id from flight_summaries where id=$1", summary_id)
+    if sid is None:
+        raise HTTPException(404, "No such summary")
+    await access.check(sid, user)
+    async with db.acquire() as conn:
+        row = await conn.fetchrow(
+            "update flight_summaries set original_text=coalesce(original_text, text), text=$2, "
+            "unsupported_numbers='{}', edited_by=$3, edited_at=now() where id=$1 returning *",
+            summary_id, text, user.get("full_name") or user.get("username"))
     return _row(row)

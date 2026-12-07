@@ -181,6 +181,9 @@ export const api = {
   debrief: (id) => req(`/sessions/${id}/debrief`),
   debriefStatus: (id) => req(`/sessions/${id}/debrief/status`),
   runDebrief: (id, body) => req(`/sessions/${id}/debrief/run`, json("POST", body)),
+  // instructor's edit of the debrief text / a broken-rule note (replaces what the trainee sees)
+  editSummary: (summaryId, text) => req(`/flight-summaries/${summaryId}/text`, json("PUT", { text })),
+  editExplanation: (explId, text) => req(`/incident-explanations/${explId}/text`, json("PUT", { text })),
   // Progress across flights (post-flight trends)
   progressPilots: () => req("/progress/pilots"),
   progressPilot: (name) => req(`/progress/pilot?name=${encodeURIComponent(name)}`),

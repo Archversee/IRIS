@@ -4,6 +4,7 @@ import {
 } from "recharts";
 import { api } from "../../api/client.js";
 import { useAuth } from "../../auth/AuthContext.jsx";
+import EditText from "./EditText.jsx";
 import { C } from "../../palette.js";
 
 // The 30 s before and after one broken rule (backend app/incidents.py):
@@ -213,6 +214,7 @@ function Explanation({ a, win, job, onChange }) {
   const isInstructor = user && (user.role === "instructor" || user.role === "admin");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [editing, setEditing] = useState(false);
   const e = a.explanation;
 
   async function generate() {
@@ -235,15 +237,25 @@ function Explanation({ a, win, job, onChange }) {
             {busy ? "Thinking… (can take a minute)" : "Explain with AI"}
           </button>
         )}
+        {isInstructor && e && !editing && (
+          <button className="rc-btn" onClick={() => setEditing(true)}
+            title="Change this note; the trainee sees your version">✎ Edit</button>
+        )}
       </div>
       {err && <div className="rc-err">{err}</div>}
-      {e && <p className="inc-explain__text">{e.text}</p>}
+      {e && (editing ? (
+        <EditText initial={e.text} rows={6} onCancel={() => setEditing(false)}
+          onSave={async (text) => { onChange(await api.editExplanation(e.id, text)); setEditing(false); }} />
+      ) : <p className="inc-explain__text">{e.text}</p>)}
+      {e?.edited_at && !editing && (
+        <div className="rc-muted">Edited by {e.edited_by} · {new Date(e.edited_at).toLocaleString()}</div>
+      )}
       {e && e.pre_s != null && (Math.abs(e.pre_s - a.window_s.before) > 0.5 || Math.abs(e.post_s - a.window_s.after) > 0.5) && (
         <div className="rc-muted">Written for {e.pre_s} s before / {e.post_s} s after (you're looking at {a.window_s.before} / {a.window_s.after}).</div>
       )}
       {writing && !busy && <div className="rc-muted">Being written in the background ({job.state})…</div>}
       {e?.requested_by === "auto" && <div className="rc-muted">Written automatically after the flight.</div>}
-      {e?.unsupported_numbers?.length > 0 && (
+      {!editing && e?.unsupported_numbers?.length > 0 && (
         <div className="inc-explain__warn">
           Check these numbers, they aren't in the measured facts: {e.unsupported_numbers.join(", ")}
         </div>

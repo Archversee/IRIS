@@ -6,6 +6,7 @@
   POST  /rule-results/{result_id}/incidents/{index}/explain   ask the reasoning model (instructors)
       ?before=20&after=15: the window in seconds (10-120); default from config.yaml `debrief:`
   PATCH /incident-explanations/{id}                         instructor: {rating: helpful|not_helpful, note}
+  PUT   /incident-explanations/{id}/text                    instructor: {text} -- their edit of the note
       index = which time the rule was broken (rule_results.violations[index]).
       Reading: any signed-in user, like the rule results themselves.
 """
@@ -23,6 +24,7 @@ from .. import access, db
 from ..auth import current_user
 from ..incident_explain import debrief_settings, explain
 from ..incidents import MAX_WINDOW_S, MIN_WINDOW_S, analyse
+from ..units import number_digits
 from .rule_results import require_instructor
 
 log = logging.getLogger(__name__)
@@ -133,18 +135,20 @@ def _expl(row) -> dict | None:
     if row is None:
         return None
     d = dict(row)
-    for k in ("created_at", "rated_at"):
+    for k in ("created_at", "rated_at", "edited_at"):
         d[k] = d[k].isoformat() if d.get(k) else None
+    if not d.get("edited_at"):          # written before numbers were put in digits: "four and a half" -> 4.5
+        d["text"] = number_digits(d["text"])
     return d
 
 
 async def _latest_explanation(result_id: int, index: int, pre_s: float | None = None, post_s: float | None = None):
-    """The latest note, preferring one written for this window."""
+    """The latest note, preferring one the instructor edited, then one written for this window."""
     try:
         async with db.acquire() as conn:
             return _expl(await conn.fetchrow(
                 "select * from incident_explanations where result_id=$1 and idx=$2 "
-                "order by (abs(coalesce(pre_s, 30) - $3) < 0.5 and abs(coalesce(post_s, 30) - $4) < 0.5) desc, "
+                "order by (edited_at is not null) desc, (abs(coalesce(pre_s, 30) - $3) < 0.5 and abs(coalesce(post_s, 30) - $4) < 0.5) desc, "
                 "created_at desc limit 1", result_id, index, pre_s or 30.0, post_s or 30.0))
     except Exception:          # table not there yet
         return None
@@ -251,4 +255,28 @@ async def rate(expl_id: int, body: RatingIn, user: dict = Depends(require_instru
             user.get("full_name") or user.get("username"))
     if row is None:
         raise HTTPException(404, "No such explanation")
+    return _expl(row)
+
+
+class TextIn(BaseModel):
+    text: str = Field(min_length=1, max_length=5000)
+
+
+@router.put("/incident-explanations/{expl_id}/text")
+async def edit_text(expl_id: int, body: TextIn, user: dict = Depends(require_instructor)):
+    """Instructor's edit of a debrief note: replaces the text the trainee sees (the model's
+    first version is kept in original_text)."""
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(400, "The note can't be empty")
+    async with db.acquire() as conn:
+        result_id = await conn.fetchval("select result_id from incident_explanations where id=$1", expl_id)
+    if result_id is None:
+        raise HTTPException(404, "No such explanation")
+    await access.check_result(result_id, user)
+    async with db.acquire() as conn:
+        row = await conn.fetchrow(
+            "update incident_explanations set original_text=coalesce(original_text, text), text=$2, "
+            "unsupported_numbers='{}', edited_by=$3, edited_at=now() where id=$1 returning *",
+            expl_id, text, user.get("full_name") or user.get("username"))
     return _expl(row)

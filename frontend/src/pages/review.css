@@ -1066,6 +1066,13 @@
 .rc-judge__btns .rc-btn.is-on:disabled { opacity: 1; }
 .rc-signoff textarea { width: 100%; resize: vertical; }
 .rc-row { display: flex; gap: 8px; margin-top: 8px; }
+/* instructor editing the AI debrief / a broken-rule note (EditText.jsx) */
+.db-edit { margin-top: 6px; }
+.db-edit textarea {
+  width: 100%; resize: vertical; margin-top: 4px; font: inherit; line-height: 1.45;
+  background: var(--rev-bg); color: var(--rev-text); border: 1px solid var(--rev-line); border-radius: 6px; padding: 6px 8px;
+}
+.db-edit-btn { margin-left: auto; }
 
 /* ---- SOP rule checks: counts strip, broken-rule cards, show-all toggle ---- */
 .rc-tally { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 6px; margin-bottom: 12px; }
