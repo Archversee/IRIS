@@ -3,7 +3,7 @@ import { NavLink, useLocation } from "react-router-dom";
 import LessonTree from "./LessonTree.jsx";
 import SettingsPanel from "./SettingsPanel.jsx";
 import { RoleTag, ROLE_LABELS, useAuth } from "../auth/AuthContext.jsx";
-import { HomeIcon, PlaneIcon, BookIcon, PulseIcon, ListIcon, GearIcon, UsersIcon, UploadIcon, ChecklistIcon, PodiumIcon, TrendIcon, TargetIcon, ToolsIcon, ChevronIcon, HelpIcon } from "./SidebarIcons.jsx";
+import { HomeIcon, PlaneIcon, BookIcon, PulseIcon, ListIcon, ReviewIcon, GearIcon, UsersIcon, UploadIcon, ChecklistIcon, PodiumIcon, TrendIcon, TargetIcon, ToolsIcon, ChevronIcon, HelpIcon } from "./SidebarIcons.jsx";
 import { useTour } from "../tour/TourProvider.jsx";
 
 // The app's one main menu: MAVIS (live -- flying and coaching, the only
@@ -11,7 +11,8 @@ import { useTour } from "../tour/TourProvider.jsx";
 // from IRIS (view/debrief -- everything that only reads sessions MAVIS
 // already created, whether in progress or finished). Live Monitor is a
 // pure viewer with no start/stop control of its own now, so it lives under
-// IRIS alongside Sessions even though what it shows is live.
+// IRIS even though what it shows is live. IRIS has two tabs: Live Monitor, and
+// Review with Sessions and Progress as its sub tabs.
 // Curriculum's lesson tree nests directly under that one link, not the
 // whole section, so it doesn't read as if it belongs under Free Flight.
 // Curriculum defaults to Preflight & Cockpit (the walk-around) rather than
@@ -28,7 +29,6 @@ export const SOP_ROLES = ["instructor", "admin"];
 const SECTIONS = [
   {
     label: "MAVIS",
-    sub: "Live",
     links: [
       { to: "/live?reading=preflight01_walkaround", path: "/live", label: "Curriculum", icon: <BookIcon />, nested: <LessonTree />, also: ["/controls"] },
       { to: "/live/freeflight", path: "/live/freeflight", label: "Free Flight", icon: <PlaneIcon /> },
@@ -39,8 +39,12 @@ const SECTIONS = [
     sub: "Debrief & Analysis",
     links: [
       { to: "/monitor", path: "/monitor", label: "Live Monitor", icon: <PulseIcon /> },
-      { to: "/sessions", path: "/sessions", label: "Sessions", icon: <ListIcon /> },
-      { to: "/progress", path: "/progress", label: "Progress", icon: <TrendIcon /> },
+      // Review: a group link (goes to Sessions) with Sessions and Progress as its sub tabs
+      { to: "/sessions", label: "Review", icon: <ReviewIcon />, also: ["/sessions", "/progress"],
+        children: [
+          { to: "/sessions", path: "/sessions", label: "Sessions", icon: <ListIcon /> },
+          { to: "/progress", path: "/progress", label: "Progress", icon: <TrendIcon /> },
+        ] },
     ],
   },
 ];
@@ -143,7 +147,7 @@ export default function Sidebar() {
           <div className={"sidebar__section" + (isActive ? " is-active" : "")} key={section.label}>
             <div className="sidebar__section-head">
               <span className="sidebar__section-label">{section.label}</span>
-              <span className="sidebar__section-sub sidebar__text">{section.sub}</span>
+              {section.sub && <span className="sidebar__section-sub sidebar__text">{section.sub}</span>}
             </div>
             {links.map((link) => (
               <div key={link.to}>
@@ -153,11 +157,30 @@ export default function Sidebar() {
                     {link.icon}
                     <span className="sidebar__text">{link.label}</span>
                   </span>
+                ) : link.children ? (
+                  // group link: highlighted while on one of its sub tabs; the sub tab carries the marker
+                  <NavLink to={link.to} end title={collapsed ? link.label : undefined}
+                    className={() => "sidebar__link sidebar__group"
+                      + (link.also.some((p) => pathname.startsWith(p)) ? " is-open" : "")}>
+                    {link.icon}
+                    <span className="sidebar__text">{link.label}</span>
+                  </NavLink>
                 ) : (
                   <NavLink to={link.to} className="sidebar__link" title={collapsed ? link.label : undefined}>
                     {link.icon}
                     <span className="sidebar__text">{link.label}</span>
                   </NavLink>
+                )}
+                {link.children && (
+                  <div className="sidebar__sublinks">
+                    {link.children.map((c) => (
+                      <NavLink key={c.to} to={c.to} className="sidebar__link sidebar__sublink"
+                        title={collapsed ? c.label : undefined}>
+                        {c.icon}
+                        <span className="sidebar__text">{c.label}</span>
+                      </NavLink>
+                    ))}
+                  </div>
                 )}
                 {!collapsed && link.nested}
               </div>

@@ -1,4 +1,5 @@
 """Session CRUD."""
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,6 +10,7 @@ from ..catalog import lesson_title
 from ..schemas import Session, SessionCreate, SessionUpdate
 from . import stream
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 
@@ -72,7 +74,50 @@ async def list_sessions(user: dict = Depends(current_user)):
     for r in out:      # flown before flights were logged: the session's own lesson says what it was
         if not r.get("curricula") and lesson_title(r.get("lesson_id")):
             r["curricula"] = [lesson_title(r["lesson_id"])]
+    review = await _review_info([r["id"] for r in out])
+    for r in out:
+        r.update(review.get(r["id"], {}))
     return out
+
+
+# Who reviewed each flight: its sign-off, and the latest instructor edit of any kind
+# (sign-off, a rule's Met / Not met, the debrief text, a broken-rule note).
+_REVIEW_SQL = """
+with ev as (
+    select distinct on (session_id) id, session_id, signed_off_by, signed_off_at
+      from flight_evaluations where session_id = any($1::uuid[])
+     order by session_id, created_at desc),
+edits as (
+    select session_id, signed_off_by as who, signed_off_at as at from ev where signed_off_at is not null
+    union all
+    select r.session_id, r.reviewed_by, r.reviewed_at
+      from rule_results r join ev on ev.id = r.evaluation_id where r.reviewed_at is not null
+    union all
+    select session_id, edited_by, edited_at from flight_summaries
+     where session_id = any($1::uuid[]) and edited_at is not null
+    union all
+    select r.session_id, e.edited_by, e.edited_at
+      from incident_explanations e join rule_results r on r.id = e.result_id
+     where r.session_id = any($1::uuid[]) and e.edited_at is not null),
+latest as (
+    select distinct on (session_id) session_id, who, at from edits order by session_id, at desc)
+select coalesce(ev.session_id, latest.session_id) as session_id, ev.signed_off_by, ev.signed_off_at,
+       latest.who as last_edit_by, latest.at as last_edit_at
+  from ev full join latest on latest.session_id = ev.session_id
+"""
+
+
+async def _review_info(ids: list) -> dict:
+    if not ids:
+        return {}
+    try:
+        async with db.acquire() as conn:
+            rows = await conn.fetch(_REVIEW_SQL, ids)
+    except Exception as e:      # rule-check / debrief tables not created yet: the list still loads
+        log.warning("sessions list: review info unavailable: %s", e)
+        return {}
+    return {r["session_id"]: {k: r[k] for k in ("signed_off_by", "signed_off_at", "last_edit_by", "last_edit_at")}
+            for r in rows}
 
 
 @router.get("/{session_id}", response_model=Session)

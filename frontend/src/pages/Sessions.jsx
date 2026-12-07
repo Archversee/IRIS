@@ -74,6 +74,8 @@ export default function Sessions() {
               <th>Aircraft</th>
               <th>Sim</th>
               <th>Started</th>
+              <th>Signed off by</th>
+              <th>Last edited</th>
               <th></th>
             </tr>
           </thead>
@@ -86,6 +88,14 @@ export default function Sessions() {
                 <td>{s.aircraft || "—"}</td>
                 <td>{s.sim_source || "—"}</td>
                 <td>{s.started_at ? new Date(s.started_at).toLocaleString() : "—"}</td>
+                <td title={s.signed_off_at ? `Signed off ${new Date(s.signed_off_at).toLocaleString()}` : "Not signed off yet"}>
+                  {s.signed_off_by || <span className="muted">Not yet</span>}
+                </td>
+                <td title="Latest instructor edit: sign-off, a rule marked Met / Not met, the debrief or a debrief note">
+                  {s.last_edit_at ? (
+                    <>{s.last_edit_by || "—"}<div className="muted sess-when">{new Date(s.last_edit_at).toLocaleString()}</div></>
+                  ) : <span className="muted">—</span>}
+                </td>
                 <td style={{ whiteSpace: "nowrap" }}>
                   <Link to={`/sessions/${s.id}/review`} data-tour="sessions-review">Review</Link>{" · "}
                   <a href="#" data-tour="sessions-delete" onClick={(e) => { e.preventDefault(); remove(s.id); }}>
