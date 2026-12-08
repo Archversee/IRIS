@@ -105,6 +105,10 @@ def _fix(val: float, lo: float | None, hi: float | None, low: str = "", high: st
 
 
 BANK_FIX = ("bank a little more", "ease the bank off a little")
+# Fastest a light aircraft really turns (degrees a second): a 60-degree
+# bank at 95 kt is about 20. Turning counted faster than this is a jump in
+# the heading reading, not turning (_count_turn).
+MAX_TURN_RATE = 25.0
 BANK_TOO = ("too shallow", "too steep")
 NOSE_FIX = ("raise the nose a little", "lower the nose a little")
 HEIGHT_FIX = ("climb back up a little", "come down a little")
@@ -525,6 +529,8 @@ class FamiliarizationEngine:
         self._stage = 0                          # two-part steps: 0 = first part, 1 = second
         self._progress = 0.0                     # banked turns: degrees turned that count
         self._prev_turned = 0.0
+        self._roll_in = 0.0                      # turns: degrees rolling in, not counted yet
+        self._reached = False                    # turns: the bank has been in its range
         self._events: list[CoachEvent] = []      # said mid-step (the stall callout)
         self._data: dict = {}
         self._meters: list[dict] = []
@@ -667,7 +673,8 @@ class FamiliarizationEngine:
         if self.phase in LEVEL_OFF_STEPS:
             self._entry["tgt"] = self.level_target(self.phase, tel.alt_msl)
         self._snap_entry(tel)
-        self._held = self._turned = self._progress = self._prev_turned = 0.0
+        self._held = self._turned = self._progress = self._prev_turned = self._roll_in = 0.0
+        self._reached = False
         self._stage = 0
         self._events = []
         self._upset = {}
@@ -857,11 +864,9 @@ class FamiliarizationEngine:
         if p in ("TURN_LEFT", "TURN_RIGHT"):
             want = -1.0 if p == "TURN_LEFT" else 1.0
             # only turning with the bank in its range counts (the card's tick)
-            step_turn = self._turned - self._prev_turned
-            self._prev_turned = self._turned
             d = self._data
-            if self._stage == 0 and d and d["bank_lo"] - 2 <= tel.bank * want <= d["bank_hi"] + 2:
-                self._progress += max(0.0, step_turn * want)
+            if d:                                  # the roll-out counts too (stage 1)
+                self._count_turn(tel, dt, want, d["bank_lo"] - 2, d["bank_hi"] + 2, self.turn_deg)
             far_enough = self._progress >= self.turn_deg - 20
             if self._stage == 0 and self._progress >= self.turn_deg - roll_out_lead(tel.bank):
                 self._stage = 1
@@ -952,20 +957,43 @@ class FamiliarizationEngine:
             # says which one is off (FAM_OFF_TARGET), so they know why it stopped
             bank, deg = self.turn_target(p)
             want = turn_dir(p)
-            step_turn = self._turned - self._prev_turned
-            self._prev_turned = self._turned
+            lo, hi = self.speed_band.get(p, (0.0, 999.0))     # slow-flight turns: speed too
+            self._count_turn(tel, dt, want, bank - 8, self.bank_max(p), deg,     # the roll-out counts too
+                             others_ok=((self._no_height(p) or abs(tel.alt_msl - e["alt"]) < self.height_band)
+                                        and lo <= tel.ias <= hi))
             if self._stage == 0:
-                lo, hi = self.speed_band.get(p, (0.0, 999.0))     # slow-flight turns: speed too
-                if (bank - 8 <= tel.bank * want <= self.bank_max(p)
-                        and (self._no_height(p) or abs(tel.alt_msl - e["alt"]) < self.height_band)
-                        and lo <= tel.ias <= hi):
-                    self._progress += max(0.0, step_turn * want)
                 if self._progress >= deg - roll_out_lead(tel.bank):
                     self._stage = 1
                     self._cue("FAM_ROLL_OUT")
                 return False
             return abs(tel.bank) < 8
         return False
+
+    def _count_turn(self, tel: Telemetry, dt: float, want: float, lo: float, hi: float, deg: float,
+                    others_ok: bool = True) -> None:
+        """Add this tick's turning to the step's progress (the card's Turned)
+        if it counts: the bank in its range [lo, hi] (and anything else the
+        step holds, `others_ok`). Every turn rolls in and out through a
+        shallow bank, so those degrees count too -- the roll-in once the bank
+        has reached its range, the roll-out in the last 25 degrees -- but a
+        turn flown too shallow throughout never counts."""
+        step = max(0.0, (self._turned - self._prev_turned) * want)
+        # never more than the aircraft can actually turn in the time: a jump
+        # in the heading reading (pulled hard, near vertical, or a late
+        # telemetry sample) isn't turning, and mustn't finish the step at once
+        step = min(step, MAX_TURN_RATE * max(dt, 0.1))
+        self._prev_turned = self._turned
+        if not others_ok:
+            return
+        b = tel.bank * want
+        if lo <= b <= hi:
+            self._progress += step + self._roll_in
+            self._roll_in, self._reached = 0.0, True
+        elif 5 <= b < lo:
+            if not self._reached:
+                self._roll_in += step            # rolling in: counts once it gets there
+            elif self._progress >= deg - 25:
+                self._progress += step           # rolling out at the end
 
     def _flaps_full(self, tel: Telemetry) -> bool:
         return tel.flaps_deg >= self.flaps_min
@@ -1309,17 +1337,19 @@ class FamiliarizationEngine:
                      "fix": _fix(abs(tel.bank), None, 6, "", "level the wings", "bank", BANK_TOO)}]
         if p in ("TURN_LEFT", "TURN_RIGHT"):
             want = -1.0 if p == "TURN_LEFT" else 1.0
-            turned = self._progress            # only what counted (bank in range)
-            need = self.turn_deg - 20
-            # "about 90\u00b0": the same words as the to-do line (done from need)
-            return [{"label": "Turned", "now": f"{_r(turned, 5)}\u00b0",
-                     "target": f"about {self.turn_deg:.0f}\u00b0", "pct": min(1.0, turned / need)},
+            # only what counted (bank in range, and its roll-in / roll-out);
+            # ticked within 5 degrees of the aim, never well short of it
+            turned_row = {"label": "Turned", "now": f"{_r(self._progress, 5)}\u00b0",
+                          "target": f"about {self.turn_deg:.0f}\u00b0",
+                          "pct": min(1.0, self._progress / max(1.0, self.turn_deg - 5))}
+            return [turned_row,
                     {"label": "Bank", "now": f"{abs(tel.bank):.0f}\u00b0",
                      "target": f"{d['bank_lo']}\u2013{d['bank_hi']}\u00b0",
                      "ok": d["bank_lo"] - 2 <= abs(tel.bank) <= d["bank_hi"] + 2,
                      "fix": _fix(abs(tel.bank), d["bank_lo"] - 2, d["bank_hi"] + 2, *BANK_FIX,
                                  what="bank", too=BANK_TOO)}] if self._stage == 0 else [
                     # turned far enough: now the wings come level
+                    turned_row,
                     {"label": "Wings level", "now": f"{abs(tel.bank):.0f}\u00b0",
                      "target": "under 8\u00b0", "ok": abs(tel.bank) < 8,
                      "fix": _fix(abs(tel.bank), None, 8, "", "roll the wings level", "bank", BANK_TOO)}]
@@ -1522,14 +1552,16 @@ class FamiliarizationEngine:
             k = self.turn_key(p)
             if self._no_height(p):
                 height_row = None
+            turned_row = {"label": "Turned", "now": f"{_r(self._progress, 5)}\u00b0",
+                          "target": f"about {deg:.0f}\u00b0",
+                          "pct": min(1.0, self._progress / max(1.0, deg - 5))}
             if self._stage == 1:
-                return [{"label": "Wings level", "now": f"{abs(tel.bank):.0f}\u00b0",
+                return [turned_row,
+                        {"label": "Wings level", "now": f"{abs(tel.bank):.0f}\u00b0",
                          "target": "under 8\u00b0", "ok": abs(tel.bank) < 8,
                          "fix": _fix(abs(tel.bank), None, 8, "", "roll the wings level", "bank", BANK_TOO)}
                         ] + ([height_row] if height_row else [])
-            rows = [{"label": "Turned", "now": f"{_r(self._progress, 5)}\u00b0",
-                     "target": f"about {deg:.0f}\u00b0",
-                     "pct": min(1.0, self._progress / max(1.0, deg - 20))},
+            rows = [turned_row,
                     {"label": "Bank", "now": f"{abs(tel.bank):.0f}\u00b0",
                      "target": f"{d[k + 'bank_lo']}\u2013{d[k + 'bank_hi']}\u00b0",
                      "ok": bank - 8 <= abs(tel.bank) <= self.bank_max(p),
