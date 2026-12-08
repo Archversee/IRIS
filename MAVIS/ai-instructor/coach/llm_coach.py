@@ -149,7 +149,7 @@ class Coach:
                 self._speaking_task = None
                 log.info("task line cut off by %s: saying it again after", ev.code)
                 self._seq += 1
-                again = CoachEvent("TASK_REPEAT", "info", {
+                again = CoachEvent("TASK_REPEAT", "correction", {   # short gap: before the next rule
                     "phase": task["phase"], "text": task["text"], "tries": task["tries"] + 1},
                     cooldown_s=0)
                 self.queue.put_nowait((-rank(again), self._seq, again))

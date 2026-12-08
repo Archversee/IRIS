@@ -63,9 +63,13 @@ def build_sop_live(rt):
     # and advisories are shown; a broken WARNING rule is also spoken
     # (not in exam mode, at most once per rule every RULE_REPEAT_S).
     RULE_REPEAT_S = 30.0
+    # ...and at most one rule (any rule) every RULE_GAP_S: with many broken at
+    # once, the rest wait their turn (one fixed meanwhile is never said), so
+    # MAVIS's lesson instructions still get through. All are shown and scored.
+    RULE_GAP_S = 15.0
     # eye samples reach IRIS's database in batches: wait this long after the flight before reading them
     EYE_FLUSH_WAIT_S = 3.0
-    live_rules: dict = {"ev": None, "ctx": None, "spoken": {}, "phases": []}
+    live_rules: dict = {"ev": None, "ctx": None, "spoken": {}, "phases": [], "waiting": {}, "last_any": 0.0}
     rt.state["sop_live"] = None
     try:
         from sop.evaluate import RuleEvaluator, sample_from_telemetry, summarize
@@ -105,7 +109,7 @@ def build_sop_live(rt):
                 f"({sop.get('n_unresolved') or 0} left out for a missing aircraft speed).")
 
     async def _start_rule_checks():
-        live_rules.update(ev=None, ctx=None, spoken={}, phases=[])
+        live_rules.update(ev=None, ctx=None, spoken={}, phases=[], waiting={}, last_any=0.0)
         rt.state["sop_live"] = None
         if rule_results is None:
             rt.state["sop_live"] = _rules_off("Rule checks are disabled in MAVIS (needs asyncpg; see the startup log).")
@@ -158,19 +162,28 @@ def build_sop_live(rt):
         live_rules["last_t"] = sample["t"]
         found = ev.step(sample)
         sl["active"] = ev.active()
-        if not found:
-            return
         pol = rt.session.get("policy") or {}
         now = time.time()
-        for f in found:
+        waiting = live_rules["waiting"]
+        for f in found or []:
             sl["n_findings"] += 1
             sl["recent"] = ([f] + sl["recent"])[:8]
             if f["severity"] != "warning" or pol.get("coaching") == "silent":
                 continue
             if now - live_rules["spoken"].get(f["rule_id"], 0.0) < RULE_REPEAT_S:
                 continue
-            live_rules["spoken"][f["rule_id"]] = now
-            rt.coach.submit(CoachEvent("SOP_RULE", severity="safety", data={**f, "phase": rt._flight_phase()}))
+            waiting.setdefault(f["rule_id"], f)          # first broken, first said
+        if not waiting or now - live_rules["last_any"] < RULE_GAP_S:
+            return
+        broken = {a["rule_id"] for a in sl["active"]}
+        for rid in [r for r in waiting if r not in broken]:
+            del waiting[rid]                             # fixed while it waited: nothing to say
+        if not waiting:
+            return
+        rid = next(iter(waiting))
+        f = waiting.pop(rid)
+        live_rules["spoken"][rid] = live_rules["last_any"] = now
+        rt.coach.submit(CoachEvent("SOP_RULE", severity="safety", data={**f, "phase": rt._flight_phase()}))
 
     async def _finish_rule_checks() -> None:
         """End of a run: the live results go to the state (scorecard view) and,

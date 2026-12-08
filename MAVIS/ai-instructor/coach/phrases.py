@@ -504,6 +504,48 @@ TEMPLATES["FORCE_REPEAT"] = ["Let's give that part another go and really nail it
 TEMPLATES["SOP_RULE"] = ["Careful, {title}. We're at {value_text}, it should be {requirement}."]
 PILOT_TEMPLATES["SOP_RULE"] = ["{title}: {value_text}, should be {requirement}."]
 
+# Short form of a broken rule (sop_rule_line): what's off and which way, then
+# the limit -- "Too fast, keep under 85 knots." -- not the rule's full title
+# and requirement. Per metric: (over the top, under the bottom, the limit said as).
+_RULE_SAY = {
+    "ias": ("Too fast", "Too slow", "{:.0f} knots"),
+    "alt_msl": ("Too high", "Too low", "{:,.0f} feet"),
+    "alt_agl": ("Too high", "Too low", "{:,.0f} feet"),
+    "vs": ("Climbing too fast", "Sinking too fast", "{:,.0f} feet per minute"),
+    "bank": ("Bank too steep", "Not enough bank", "{:.0f} degrees"),
+    "pitch": ("Nose too high", "Nose too low", "{:.0f} degrees"),
+    "flaps_deg": ("Too much flap", "Not enough flap", "{:.0f} degrees"),
+    "rpm": ("RPM too high", "RPM too low", "{:.0f} RPM"),
+    "throttle": ("Too much power", "Not enough power", "{:.0%}"),
+}
+
+
+def sop_rule_line(d: dict) -> str:
+    """A broken SOP rule in a few words. Visitor: what's off, which way, and
+    the limit ("Too fast, keep under 85 knots."); Trainee / Pilot: what's off
+    only ("Too fast."). A rule with no simple limit (an event, a heading)
+    is named: "Careful, flaps before turning final." """
+    say, v, lo, hi = _RULE_SAY.get(d.get("metric") or ""), d.get("value"), d.get("lo"), d.get("hi")
+    if say and isinstance(v, (int, float)):
+        val = v
+        if d.get("metric") == "bank" and (lo is None or lo >= 0):
+            val = abs(v)                               # a left bank is negative
+        if hi is not None and val > hi:
+            what, lim, keep = say[0], hi, "keep under"
+        elif lo is not None and val < lo:
+            what, lim, keep = say[1], lo, "keep above"
+        else:
+            what = None
+        if what:
+            if d.get("metric") == "vs" and lim < 0:
+                lim, keep = -lim, "keep the sink under"
+            if _GUIDANCE != "direct":
+                return f"{what}."
+            return f"{what}, {keep} {say[2].format(lim)}.".replace("%", " percent")
+    title = (d.get("title") or "").strip().rstrip(".")
+    return f"Careful, {title[:1].lower() + title[1:]}." if title else ""
+
+
 # Layman script snapshot, configure() always rebuilds from this (never a stale runtime copy).
 LAYMAN_TEMPLATES = {k: list(v) for k, v in TEMPLATES.items()}
 
@@ -625,6 +667,10 @@ def spoken_targets(meters: list[dict] | None, said: str = "") -> str:
 def render(code: str, data: dict) -> str:
     import random
     d = dict(data)
+    if code == "SOP_RULE":
+        line = sop_rule_line(d)
+        if line:
+            return line
     own = _LESSON_SAY.get(code)
     if own:
         txt = own.get(_JARGON) or own.get("layman") or ""
