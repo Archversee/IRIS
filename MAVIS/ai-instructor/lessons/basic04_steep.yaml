@@ -106,6 +106,8 @@ step_notes:
       - "Bank left {steep_bank_lo}-{steep_bank_hi}°, add some power"
       - "Roll level after a half circle, about {steep_turn_deg}°"
     look: [attitude]
+    # no freeze: said while they roll out of the medium turn, and they fly on
+    freeze: false
     layman: >-
       Steep turn left, {steep_bank_lo} to {steep_bank_hi} degrees of bank with a bit of power, a half circle.
     pilot: >-
