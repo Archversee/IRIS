@@ -238,7 +238,7 @@ export default function LiveCoach({ freeFlight = false }) {
 
   if (readingId && !inLesson) {
     return (
-      <div className="mavis-shell">
+      <div className="mavis-shell mavis-shell--reading">
         <ReadingLesson
           lessonId={readingId}
           data={state?.reading_lessons?.[readingId]}

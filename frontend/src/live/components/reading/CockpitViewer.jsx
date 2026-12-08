@@ -47,6 +47,7 @@ export default function CockpitViewer({ lessonId, checkpoints, selectedId, onPic
   useEffect(() => {
     let cancelled = false;
     let resizeHandler = null;
+    let resizeObs = null;
     setModelReady(0);
 
     loadThree()
@@ -167,6 +168,10 @@ export default function CockpitViewer({ lessonId, checkpoints, selectedId, onPic
           renderer.setSize(container.clientWidth, container.clientHeight || 420);
         };
         window.addEventListener("resize", resizeHandler);
+        // the box also changes size without the window (the text under it
+        // grows or shrinks with the checkpoint shown)
+        resizeObs = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resizeHandler) : null;
+        resizeObs?.observe(container);
         animate();
       })
       .catch(() => {
@@ -176,6 +181,7 @@ export default function CockpitViewer({ lessonId, checkpoints, selectedId, onPic
     return () => {
       cancelled = true;
       if (resizeHandler) window.removeEventListener("resize", resizeHandler);
+      resizeObs?.disconnect();
       if (pf3DRef.current) {
         cancelAnimationFrame(pf3DRef.current.animId);
         pf3DRef.current.renderer.dispose();

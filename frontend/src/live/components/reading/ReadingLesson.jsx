@@ -69,8 +69,10 @@ export default function ReadingLesson({ lessonId, data }) {
 
   const idx = checkpoints.findIndex((c) => c.id === selectedId);
 
+  // laid out to fill the window (live.css .mavis-rl): the 3D view takes the
+  // height left over, the checkpoint text under it is big enough to read
   return (
-    <div>
+    <div className={"mavis-rl" + (tab === "3d" ? " mavis-rl--3d" : "")}>
       <div className="mavis-topbar" data-tour="rl-head">
         <div>
           <h2 style={{ margin: 0 }}>{data?.title}</h2>
@@ -98,16 +100,16 @@ export default function ReadingLesson({ lessonId, data }) {
 
       {tab === "3d" ? (
         <>
-          <div data-tour="rl-viewer">
+          <div className="mavis-rl__viewer" data-tour="rl-viewer">
           <CockpitViewer lessonId={lessonId} checkpoints={checkpoints} selectedId={selectedId} onPick={select} />
           </div>
-          <p className="muted" style={{ marginTop: 8 }}>{cfg.hint}</p>
+          <p className="muted mavis-rl__hint">{cfg.hint}</p>
           {selectedId ? (
             (() => {
               const cp = checkpoints.find((c) => c.id === selectedId);
               if (!cp) return null;
               return (
-                <div className="card" style={{ marginTop: 10 }} data-tour="rl-card">
+                <div className="card mavis-rl__card" data-tour="rl-card">
                   <div className="mavis-pf-item__head">
                     <h4 style={{ margin: 0 }}>{cp.title}</h4>
                     <button type="button" className="secondary" onClick={() => playCheckpoint(cp.id)}>
@@ -120,7 +122,7 @@ export default function ReadingLesson({ lessonId, data }) {
               );
             })()
           ) : (
-            <p className="muted card" style={{ marginTop: 10 }} data-tour="rl-card">Click a highlighted point on the aircraft to bring up its checkpoint.</p>
+            <p className="muted card mavis-rl__card" data-tour="rl-card">Click a highlighted point on the aircraft to bring up its checkpoint.</p>
           )}
         </>
       ) : (
