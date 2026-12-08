@@ -1,7 +1,7 @@
 // Lesson to-do list beside the map in the pilot view (airborne lessons,
 // Take-off, Landing): every
-// exercise with a tick when done, the current one expanded into short
-// checklist lines + a live "now / target" readout (how far to turn, how
+// exercise with a tick when done, the current one expanded into a live
+// "now / target" readout (how far to turn, how
 // much bank, how high to climb...), so the trainee doesn't have to pick the
 // task out of MAVIS's spoken explanation. Driven by state.fam_todo
 // (FamiliarizationEngine.todo(), or LessonEngine.todo() for lessons with
@@ -61,11 +61,6 @@ export default function TodoCard({ todo }) {
                 {s.title}
                 {s.status === "skipped" && <span className="mavis-todo__skipped"> (ran out of time)</span>}
               </div>
-              {s.status === "active" && s.lines?.length > 0 && (
-                <ul className="mavis-todo__lines">
-                  {s.lines.map((l) => <li key={l}>{l}</li>)}
-                </ul>
-              )}
               {s.status === "active" && s.meters?.length > 0 && (
                 <div className="mavis-todo__meters">
                   {s.meters.map((m) => <Meter key={m.label} m={m} />)}
