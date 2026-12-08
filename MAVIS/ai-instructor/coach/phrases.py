@@ -208,6 +208,10 @@ TEMPLATES = {
     "FAM_TIMED_LESS": ["You turned {turned} degrees, not quite {timed_deg}. Use a little more bank."],
     "FAM_COMPASS_GOOD": ["Nicely done, {off} degrees off {compass_hdg:03d}."],
     "FAM_COMPASS_FIX": ["You're {off} degrees off. Turn {dir} a little, to {compass_hdg:03d} on the magnetic compass."],
+    # a to-do readout has been out of its band a few seconds (familiarization._coach_targets)
+    "FAM_OFF_TARGET": ["{What} is {now}. {Fix}, aim for {aim}."],
+    # every half minute or so: the step, and what's still to aim for ({targets})
+    "FAM_TASK_REMIND": ["Still on {title_lc}. {targets}"],
 }
 
 # Overrides for aircraft/hardware where flaps are a single up/down switch,
@@ -298,6 +302,8 @@ PILOT_TEMPLATES = {
     "FAM_STALL_LOST": ["Recovered. Height loss about {lost} feet, aim for under {lost_ok}. "
                        "Reduce the angle of attack, don't dive."],
     "FAM_ROLL_OUT": ["Roll out, wings level."],
+    "FAM_OFF_TARGET": ["{What} {now}. {Fix}, {aim}."],
+    "FAM_TASK_REMIND": ["{title}. {targets}"],
     "FAM_CENTRE_PEDALS": ["Centralise the rudder."],
     "FAM_THROTTLE_BACK": ["Power back to cruise."],
     "FAM_LEVEL_OFF": ["Approaching altitude, level off."],
@@ -367,6 +373,7 @@ DRIFT_CUES = frozenset({
     "SMOOTH_HANDS", "ROTATE_LATE",
     "FAM_SLOW", "FAM_FAST", "FAM_FAST_DIVE", "FAM_STEEP",
     "FAM_TURN_REMIND", "FAM_YAW_REMIND", "FAM_TARGET_HINT", "FAM_FIELD_HINT",
+    "FAM_OFF_TARGET",
 })
 
 # Trainee: a heads-up on what's drifting -- they work out the fix themselves.
@@ -394,6 +401,7 @@ WARN_TEMPLATES = {
     "FAM_YAW_REMIND": ["Watch it, no {dir} yaw yet."],
     "FAM_TARGET_HINT": ["Watch your heading, {tgt_name} is off to your {tgt_dir}."],
     "FAM_FIELD_HINT": ["Watch your heading, Paya Lebar is at your {clock} o'clock."],
+    "FAM_OFF_TARGET": ["Watch your {what}, it's {too}."],
 }
 
 # Pilot: a reminder of what to check, never the number or the fix -- a pilot
@@ -422,6 +430,7 @@ INDIRECT_TEMPLATES = {
     "FAM_YAW_REMIND": ["Check your rudder."],
     "FAM_TARGET_HINT": ["Check your heading."],
     "FAM_FIELD_HINT": ["Check your heading."],
+    "FAM_OFF_TARGET": ["Check your {what}."],
 }
 
 # Hardcore tone (Settings → Instructor tone). Harsh WTF-level corrections.
@@ -643,7 +652,16 @@ def render(code: str, data: dict) -> str:
     # lap 1's rollout is a touch-and-go when circuit < total_circuits
     if code == "PHASE_ENTER_ROLLOUT" and d.get("circuit", 1) < d.get("total_circuits", 1):
         opts = TEMPLATES.get("PHASE_ENTER_ROLLOUT_TG", opts)
+    if code == "FAM_TASK_REMIND":
+        d["targets"] = spoken_targets(d.get("say_meters"))
     txt = random.choice(opts)
+    if code in ("FAM_OFF_TARGET", "FAM_TASK_REMIND"):
+        if code == "FAM_OFF_TARGET" and not d.get("aim"):
+            txt = txt.replace(", aim for {aim}", "").replace(", {aim}", "")
+        try:   # screen readouts ("21°", "25–35°") said as words
+            return speakable(txt.format(**d)).strip()
+        except (KeyError, IndexError):
+            return txt
     if "flaps" in d:
         d["notch"] = _NOTCHES.get(d["flaps"], f"flaps {d['flaps']}")
     try:

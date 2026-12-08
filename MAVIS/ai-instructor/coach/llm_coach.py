@@ -30,6 +30,7 @@ VERBATIM = frozenset({
     "FAM_TARGET_HINT", "FAM_CP_REACHED", "FAM_DIVERT_DONE", "FAM_DIVERT_WIDE", "FAM_STEP_DONE",   # never reworded
     "FAM_TIMED_ROLL_OUT", "FAM_TIMED_GOOD", "FAM_TIMED_MORE", "FAM_TIMED_LESS",
     "FAM_COMPASS_GOOD", "FAM_COMPASS_FIX",
+    "FAM_OFF_TARGET", "FAM_TASK_REMIND",   # numbers from the to-do card: never reworded
     "SINK_HIGH_FAST",   # the fix is the nose, not power: never reworded into "add power"
     "ALT_LOW_FAST", "ALT_HIGH_SLOW", "FAM_FAST_DIVE",   # same: nose, not power
     "SPEED_FAST_LEVEL", "SPEED_SLOW_LEVEL",             # level flight: power, not nose
@@ -50,6 +51,12 @@ _URGENT = frozenset({"TURN_CROSSWIND", "TURN_DOWNWIND", "TURN_BASE", "TURN_FINAL
                      "FAM_CENTRE_PEDALS", "FAM_THROTTLE_BACK", "FAM_LEVEL_OFF", "FAM_TIMED_ROLL_OUT",
                      "PHASE_ENTER_GO_AROUND"})
 SAY_RANK = 2   # lines said directly (answers, chat replies): cut off only by urgent/safety
+
+# A step's instruction (what to do, and its targets): if a safety line -- an
+# SOP rule, "getting low" -- cuts it off, it's said again afterwards, or the
+# trainee fixes the rule and has no idea what the task was.
+TASK_LINES = frozenset({"LESSON_NOTE"})
+TASK_REPEATS = 2   # at most this many times for one line
 
 
 def rank(ev: CoachEvent) -> int:
@@ -116,6 +123,7 @@ class Coach:
         self._speaking_phase: str | None = None  # the leg / step that line belongs to
         self._skip_gap = False                   # next line without the usual pause (new_phase)
         self.interrupt = None   # fn() that cuts off the line being spoken (rt.stop_speech)
+        self._speaking_task: dict | None = None  # the task line being spoken (TASK_LINES)
 
     @property
     def busy(self) -> bool:
@@ -134,6 +142,17 @@ class Coach:
                 and r > self._speaking_rank):
             log.info("%s cuts off a less important line", ev.code)
             self.interrupt()
+            task = self._speaking_task
+            # a safety line cut off the step's instruction: say it again after
+            # (a turn / roll-out call cutting in means they're already doing it)
+            if r >= RANK_SAFETY and task and task["tries"] < TASK_REPEATS:
+                self._speaking_task = None
+                log.info("task line cut off by %s: saying it again after", ev.code)
+                self._seq += 1
+                again = CoachEvent("TASK_REPEAT", "info", {
+                    "phase": task["phase"], "text": task["text"], "tries": task["tries"] + 1},
+                    cooldown_s=0)
+                self.queue.put_nowait((-rank(again), self._seq, again))
 
     def new_phase(self, phase: str | None) -> None:
         """The trainee got ahead (took off, turned, landed before MAVIS was
@@ -239,7 +258,7 @@ class Coach:
                 age = time.time() - ev.t
                 # turn cues and lesson teaching points follow a phase call that
                 # takes several seconds to speak, so they get a longer shelf life
-                limit = (25.0 if ev.code.startswith("TURN_") or ev.code == "LESSON_NOTE"
+                limit = (25.0 if ev.code.startswith("TURN_") or ev.code in ("LESSON_NOTE", "TASK_REPEAT")
                          else 12.0 if ev.code in _PART_CUES
                          else max_age.get(ev.severity, 3.0))
                 if age > limit:
@@ -270,9 +289,11 @@ class Coach:
                 self._working = False
 
     async def say(self, text: str, who="instructor", phase=None, speak=True, rank=SAY_RANK,
-                  event: CoachEvent | None = None):
+                  event: CoachEvent | None = None, task: bool = False):
         """event: the CoachEvent this line voices; its code / severity / data
-        go into the transcript so IRIS can tell which callouts got a response."""
+        go into the transcript so IRIS can tell which callouts got a response.
+        task: the step's instruction (also any event in TASK_LINES, or a
+        repeat of one) -- said again if a safety line cuts it off (submit)."""
         if who != "trainee":               # one way of writing units: "knots", "degrees", "feet"
             text = standard_units(text)
         async with self._speech_lock:      # serialize: finish speaking before the next line
@@ -284,14 +305,21 @@ class Coach:
             if who == "instructor" and speak:   # speak=False: shown in chat only
                 self._speaking_rank = rank      # (e.g. lines voiced by the intro video)
                 self._speaking_phase = phase
+                code = event.code if event is not None else ""
+                if task or code in TASK_LINES or code == "TASK_REPEAT":
+                    self._speaking_task = {"text": text, "phase": phase,
+                                           "tries": event.data.get("tries", 0) if code == "TASK_REPEAT" else 0}
                 try:
                     await self.speak_fn(text)
                 finally:
                     self._speaking_rank = None
                     self._speaking_phase = None
+                    self._speaking_task = None
 
     # ---------- phrasing ----------
     async def phrase(self, ev: CoachEvent) -> str:
+        if ev.code == "TASK_REPEAT":          # word for word what was cut off
+            return ev.data.get("text", "")
         fallback = phrases.render(ev.code, ev.data)
         # scripted / timing-critical lines are spoken verbatim
         if (ev.code in VERBATIM or ev.code.startswith(("PHASE_ENTER_", "VAR_"))

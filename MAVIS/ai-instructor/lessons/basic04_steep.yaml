@@ -44,7 +44,7 @@ steps:
 
 exercises:
   medium_bank_deg: 30
-  medium_turn_deg: 180      # a half circle
+  medium_turn_deg: 90       # a quarter circle
   steep_bank_deg: 45
   steep_turn_deg: 360       # a full circle
   turn_height: false        # the turns are about the bank alone: no height to hold
@@ -62,14 +62,14 @@ end_reposition:
   along_m: 60
 
 debrief_summary: >-
-  steep turns exercise (airborne start; a half circle each way at 30 degrees
+  steep turns exercise (airborne start; a quarter circle each way at 30 degrees
   of bank, then a full circle each way at 45 degrees; the bank is what's
   practised, height isn't scored; no take-off or landing)
 
 briefing:
   layman: >-
     Steep turns. We're up at about {alt} feet, south of Paya Lebar. A warm-up
-    half circle each way at 30 degrees, then a full circle each way at 45.
+    quarter circle each way at 30 degrees, then a full circle each way at 45.
     Keep the bank steady all the way round.
   pilot: >-
     Steep turns, airborne at {alt} feet south of Paya Lebar. Medium turns at 30
@@ -83,23 +83,23 @@ step_notes:
     title: Medium turn left
     todo:
       - "Bank left {med_bank_lo}-{med_bank_hi}°"
-      - "Roll level after a half circle, about {med_turn_deg}°"
+      - "Roll level after a quarter circle, about {med_turn_deg}°"
     look: [attitude]
     layman: >-
-      Medium turn left, {med_bank_lo} to {med_bank_hi} degrees of bank, half a circle.
+      Medium turn left, {med_bank_lo} to {med_bank_hi} degrees of bank, a quarter circle.
     pilot: >-
-      Medium turn left, {med_bank_lo} to {med_bank_hi} degrees, through 180.
+      Medium turn left, {med_bank_lo} to {med_bank_hi} degrees, through 90.
   MEDIUM_TURN_RIGHT:
     title: Medium turn right
     todo:
       - "Bank right {med_bank_lo}-{med_bank_hi}°"
-      - "Roll level after a half circle, about {med_turn_deg}°"
+      - "Roll level after a quarter circle, about {med_turn_deg}°"
     look: [attitude]
     freeze: false
     layman: >-
-      Same to the right, half a circle.
+      Same to the right, a quarter circle.
     pilot: >-
-      Medium turn right, through 180.
+      Medium turn right, through 90.
   STEEP_TURN_LEFT:
     title: Steep turn left
     todo:

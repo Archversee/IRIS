@@ -94,6 +94,29 @@ def _r(x: float, step: float) -> int:
     return int(round(x / step) * step)
 
 
+def _fix(val: float, lo: float | None, hi: float | None, low: str = "", high: str = "",
+         what: str = "", too: tuple[str, str] = ("too low", "too high")) -> dict:
+    """A readout row's "fix": the live value, the band it should be in, and what
+    to say when it's out of it -- below (`low`) or above (`high`). An empty
+    phrase means that side isn't called. `too` is the warning-mode wording
+    (no number, no fix). Read by _monitors for FAM_OFF_TARGET; the to-do list
+    never sees it (meters.standard keeps only its own keys)."""
+    return {"val": val, "lo": lo, "hi": hi, "low": low, "high": high, "what": what, "too": too}
+
+
+BANK_FIX = ("bank a little more", "ease the bank off a little")
+BANK_TOO = ("too shallow", "too steep")
+NOSE_FIX = ("raise the nose a little", "lower the nose a little")
+HEIGHT_FIX = ("climb back up a little", "come down a little")
+SPEED_TOO = ("too slow", "too fast")
+SPEED_BY_NOSE = ("lower the nose a little", "raise the nose a little")    # climbs, glides
+SPEED_BY_POWER = ("add a little power", "ease the power back a little")  # level flight
+
+
+def IDLE_FIX(throttle: float) -> dict:
+    return _fix(throttle, None, 0.15, "", "pull the throttle back to idle", "throttle")
+
+
 def _hdg(x: float) -> int:
     """Rounded heading in 1..360 (a pilot says 360, not 0)."""
     return _r(x % 360.0, 10) % 360 or 360
@@ -273,6 +296,13 @@ class FamiliarizationEngine:
         self.descend_ft = float(ex.get("descend_ft", 500))
         self.step_max_s = float(ex.get("step_timeout_s", 180))
         self.hint_s = float(ex.get("hint_every_s", 35))
+        # out of a band (bank, speed, height...): how long into the step before
+        # it's called, how long out before it's called, and how often at most
+        self.fix_grace_s = float(ex.get("fix_grace_s", 8))
+        self.fix_after_s = float(ex.get("fix_after_s", 4))
+        self.fix_every_s = float(ex.get("fix_every_s", 12))
+        # every this often, the step and what's left to aim for, out loud
+        self.remind_s = float(ex.get("remind_every_s", 30))
         self.alt_band = float(ex.get("altitude_band_ft", 200))
         self.pitch_ft = float(ex.get("pitch_change_ft", 200))
         self.yaw_deg = float(ex.get("yaw_deg", 10))
@@ -498,6 +528,11 @@ class FamiliarizationEngine:
         self._events: list[CoachEvent] = []      # said mid-step (the stall callout)
         self._data: dict = {}
         self._meters: list[dict] = []
+        self._raw: list[dict] = []               # the readout rows before standard() (with "fix")
+        self._off: dict = {}                     # label -> (side, since): rows out of their band
+        self._last_fix = 0.0                     # last FAM_OFF_TARGET
+        self._last_fix_label = ""
+        self._last_remind = 0.0                  # last FAM_TASK_REMIND (or the step's entry)
         self._upset: dict = {}                   # unusual attitude: the recovery as it goes
         self._done_t = None                      # step finished: MAVIS is saying how it went
         self._err = [0.0, 0.0]                   # diversion: off-heading error, time
@@ -541,6 +576,12 @@ class FamiliarizationEngine:
     def turn_key(step: str) -> str:
         """step_data prefix for a banked turn's bank band (med_bank_lo, ...)."""
         return "med_" if step in MEDIUM_TURNS else "slow_" if step in SLOW_TURNS else "steep_"
+
+    def bank_max(self, step: str) -> float:
+        """Most bank a banked turn still counts at (5 degrees past the band's
+        top); past it MAVIS says to ease off."""
+        bank, _ = self.turn_target(step)
+        return _r(bank + 5, 5) + 5
 
     def stall_at(self, step: str) -> float:
         """Counts as stalled at or below this speed (full flaps stall slower)."""
@@ -637,12 +678,14 @@ class FamiliarizationEngine:
         f = self._field(tel)
         data = self.step_data(p, tel)
         self._data = data
-        self._meters = standard_all(self._readout(tel))   # targets visible while it's explained
+        self._raw = self._readout(tel)
+        self._meters = standard_all(self._raw)   # targets visible while it's explained
+        self._off, self._last_fix, self._last_fix_label, self._last_remind = {}, 0.0, "", now
         slow, fast = self.speeds["SLOW_CRUISE"], self.speeds["FAST_CRUISE"]
         # what the mock autopilot should fly for this step
         mock = {"STRAIGHT_LEVEL": {"hdg_delta": 0},
-                "TURN_LEFT": {"hdg_delta": -self.turn_deg},
-                "TURN_RIGHT": {"hdg_delta": self.turn_deg},
+                "TURN_LEFT": {"hdg_delta": -self.turn_deg, "bank": self.bank},
+                "TURN_RIGHT": {"hdg_delta": self.turn_deg, "bank": self.bank},
                 "CLIMB": {"alt_delta_ft": self.climb_ft, "spd": self.vy},
                 "DESCEND": {"alt_delta_ft": -self.descend_ft, "spd": 95},
                 "PITCH_UP": {"alt_delta_ft": self.pitch_ft, "spd": 80},
@@ -813,8 +856,14 @@ class FamiliarizationEngine:
             return self._held >= self.hold_s
         if p in ("TURN_LEFT", "TURN_RIGHT"):
             want = -1.0 if p == "TURN_LEFT" else 1.0
-            far_enough = self._turned * want >= self.turn_deg - 20
-            if self._stage == 0 and self._turned * want >= self.turn_deg - roll_out_lead(tel.bank):
+            # only turning with the bank in its range counts (the card's tick)
+            step_turn = self._turned - self._prev_turned
+            self._prev_turned = self._turned
+            d = self._data
+            if self._stage == 0 and d and d["bank_lo"] - 2 <= tel.bank * want <= d["bank_hi"] + 2:
+                self._progress += max(0.0, step_turn * want)
+            far_enough = self._progress >= self.turn_deg - 20
+            if self._stage == 0 and self._progress >= self.turn_deg - roll_out_lead(tel.bank):
                 self._stage = 1
                 if abs(tel.bank) >= 8:                # still banked: time to roll out
                     self._cue("FAM_ROLL_OUT")
@@ -831,7 +880,8 @@ class FamiliarizationEngine:
             # bank in the right direction, hold it a moment, then wings level
             want = -1.0 if p == "ROLL_LEFT" else 1.0
             if self._stage == 0:
-                if tel.bank * want >= self.bank - 7:
+                d = self._data
+                if d and d["bank_lo"] - 2 <= tel.bank * want <= d["bank_hi"] + 2:
                     self._held += dt
                     if self._held >= self.roll_hold_s:
                         self._stage = 1
@@ -897,14 +947,16 @@ class FamiliarizationEngine:
         if p in UPSET_STEPS:
             return self._upset_recovery(tel, dt)
         if p in BANKED_TURNS:
-            # the turn only counts while banked enough and holding height
+            # the turn only counts while the card's boxes are met: bank in its
+            # range, height held (and speed, in the slow-flight turns). MAVIS
+            # says which one is off (FAM_OFF_TARGET), so they know why it stopped
             bank, deg = self.turn_target(p)
             want = turn_dir(p)
             step_turn = self._turned - self._prev_turned
             self._prev_turned = self._turned
             if self._stage == 0:
                 lo, hi = self.speed_band.get(p, (0.0, 999.0))     # slow-flight turns: speed too
-                if (tel.bank * want >= bank - 8
+                if (bank - 8 <= tel.bank * want <= self.bank_max(p)
                         and (self._no_height(p) or abs(tel.alt_msl - e["alt"]) < self.height_band)
                         and lo <= tel.ias <= hi):
                     self._progress += max(0.0, step_turn * want)
@@ -1121,7 +1173,65 @@ class FamiliarizationEngine:
                     and not turning_to(f["rel"])):
                 self._last_hint = now
                 out.append(CoachEvent("FAM_FIELD_HINT", "nudge", f, cooldown_s=0))
+        if self._done_t is None:
+            # busy: another call is actually going out this tick (not one held by its cooldown)
+            busy = any(ev.cooldown_s == 0 or ev.t - self._last_fire.get(ev.code, 0.0) >= ev.cooldown_s
+                       for ev in out)
+            out.extend(self._coach_targets(now, ending, busy))
         return out
+
+    def _coach_targets(self, now: float, ending: bool, busy: bool) -> list[CoachEvent]:
+        """Keep the step's targets in the trainee's ear, not only on the card.
+        FAM_OFF_TARGET: a row has been out of its band fix_after_s -- say the
+        number, the fix and the band ("Bank is 21 degrees. Bank a little more,
+        aim for 25 to 35 degrees."). FAM_TASK_REMIND: every remind_s, the step
+        and what's still to aim for. Nothing in the first fix_grace_s of a step
+        (it's being explained), and nothing over another call (`busy`)."""
+        if now - self._entry.get("t", now) < self.fix_grace_s:
+            return []
+        offs = {}
+        for r in self._raw:
+            f = r.get("fix")
+            if not f:
+                continue
+            v = f["val"]
+            side = ("low" if f["lo"] is not None and v < f["lo"] and f["low"] else
+                    "high" if f["hi"] is not None and v > f["hi"] and f["high"] else None)
+            if side:
+                prev = self._off.get(r["label"])
+                offs[r["label"]] = prev if prev and prev[0] == side else (side, now)
+        self._off = offs
+        if busy:
+            return []
+        due = sorted((s[1], lbl != self._last_fix_label, lbl) for lbl, s in offs.items()
+                     if now - s[1] >= self.fix_after_s)
+        if due and now - self._last_fix >= self.fix_every_s:
+            # another row's turn first, if more than one is out
+            lbl = next((x[2] for x in due if x[1]), due[0][2])
+            r = next(r for r in self._raw if r["label"] == lbl)
+            f, side = r["fix"], offs[lbl][0]
+            what, fix = f["what"] or lbl.lower(), f[side]
+            self._last_fix, self._last_fix_label = now, lbl
+            return [CoachEvent("FAM_OFF_TARGET", "nudge", {
+                "phase": self.phase, "what": what, "What": what[:1].upper() + what[1:],
+                "now": (r["now"] if what != "nose" else          # "+3\u00b0" -> "3\u00b0 up"
+                        f"{abs(f['val']):.0f}\u00b0 {'up' if f['val'] >= 0 else 'down'}"),
+                # a word target ("idle", "hands off") is already in the fix: not said twice
+                "aim": r["target"] if any(c.isdigit() for c in r["target"]) else "",
+                "fix": fix, "Fix": fix[:1].upper() + fix[1:],
+                "too": f["too"][0 if side == "low" else 1]}, cooldown_s=0)]
+        quiet = (self.phase in TARGET_STEPS or self.phase in CHECKPOINTS
+                 or self.phase == "FIND_AIRFIELD"        # their own hints keep coming
+                 or (self.phase in STALLS and self._stage == 1))
+        if (not quiet and not ending and now - self._last_remind >= self.remind_s
+                and now - self._last_fix >= 10):
+            self._last_remind = now
+            note = self.notes.get(self.phase) or {}
+            title = note.get("title") or STEP_TITLES.get(self.phase, self.phase)
+            return [CoachEvent("FAM_TASK_REMIND", "nudge", {
+                "phase": self.phase, "title": title, "title_lc": title[:1].lower() + title[1:],
+                "say_meters": self._meters}, cooldown_s=0)]
+        return []
 
     def tick(self, tel: Telemetry, ctrl: ControlSample) -> list[CoachEvent]:
         self.geom = self._geo.geometry(tel)
@@ -1135,7 +1245,8 @@ class FamiliarizationEngine:
         self._prev_hdg, self._prev_t = tel.hdg, now
         if self._announced != self.phase:
             return self._enter(tel, now)
-        self._meters = standard_all(self._readout(tel))
+        self._raw = self._readout(tel)
+        self._meters = standard_all(self._raw)
         if self._step_done(tel, dt, now):
             pending, self._events = self._events, []
             order = self.detector.ORDER
@@ -1175,7 +1286,9 @@ class FamiliarizationEngine:
             row.update(target=f"{tgt:,} ft", ok=alt <= tgt + 10)
         elif p in self.hold_steps and self.start_alt:
             row.update(target=f"{self.start_alt:,.0f} ft ±{self.height_band:.0f} ft",
-                       ok=abs(alt - self.start_alt) < self.height_band)
+                       ok=abs(alt - self.start_alt) < self.height_band,
+                       fix=_fix(alt, self.start_alt - self.height_band,
+                                self.start_alt + self.height_band, *HEIGHT_FIX, what="height"))
         return rows + [row]
 
     def _readout_rows(self, tel: Telemetry) -> list[dict]:
@@ -1192,44 +1305,57 @@ class FamiliarizationEngine:
             return [{"label": "Steady", "now": f"{self._held:.0f} s", "target": f"{self.hold_s:.0f} s",
                      "pct": min(1.0, self._held / self.hold_s)},
                     {"label": "Bank", "now": f"{abs(tel.bank):.0f}\u00b0", "target": "under 5\u00b0",
-                     "ok": abs(tel.bank) < 6}]
+                     "ok": abs(tel.bank) < 6,
+                     "fix": _fix(abs(tel.bank), None, 6, "", "level the wings", "bank", BANK_TOO)}]
         if p in ("TURN_LEFT", "TURN_RIGHT"):
             want = -1.0 if p == "TURN_LEFT" else 1.0
-            turned = max(0.0, self._turned * want)
+            turned = self._progress            # only what counted (bank in range)
             need = self.turn_deg - 20
             # "about 90\u00b0": the same words as the to-do line (done from need)
             return [{"label": "Turned", "now": f"{_r(turned, 5)}\u00b0",
                      "target": f"about {self.turn_deg:.0f}\u00b0", "pct": min(1.0, turned / need)},
                     {"label": "Bank", "now": f"{abs(tel.bank):.0f}\u00b0",
                      "target": f"{d['bank_lo']}\u2013{d['bank_hi']}\u00b0",
-                     "ok": d["bank_lo"] - 2 <= abs(tel.bank) <= d["bank_hi"] + 2}]
+                     "ok": d["bank_lo"] - 2 <= abs(tel.bank) <= d["bank_hi"] + 2,
+                     "fix": _fix(abs(tel.bank), d["bank_lo"] - 2, d["bank_hi"] + 2, *BANK_FIX,
+                                 what="bank", too=BANK_TOO)}] if self._stage == 0 else [
+                    # turned far enough: now the wings come level
+                    {"label": "Wings level", "now": f"{abs(tel.bank):.0f}\u00b0",
+                     "target": "under 8\u00b0", "ok": abs(tel.bank) < 8,
+                     "fix": _fix(abs(tel.bank), None, 8, "", "roll the wings level", "bank", BANK_TOO)}]
         # climbs / descents: the height to reach is the Height row (_readout)
         if p == "CLIMB":
             return [{"label": "Nose", "now": f"{pitch:+.0f}\u00b0", "target": "5\u201310\u00b0 up",
-                     "ok": 4 <= pitch <= 11},
+                     "ok": 4 <= pitch <= 11, "fix": _fix(pitch, 4, 11, *NOSE_FIX, what="nose")},
                     {"label": "Speed", "now": f"{tel.ias:.0f} kt",
                      "target": f"{d['spd_lo']}\u2013{d['spd_hi']} kt",
-                     "ok": d["spd_lo"] - 3 <= tel.ias <= d["spd_hi"] + 3}]
+                     "ok": d["spd_lo"] - 3 <= tel.ias <= d["spd_hi"] + 3,
+                     "fix": _fix(tel.ias, d["spd_lo"] - 3, d["spd_hi"] + 3, *SPEED_BY_NOSE,
+                                 what="speed", too=SPEED_TOO)}]
         if p == "DESCEND":
             return [{"label": "Nose", "now": f"{pitch:+.0f}\u00b0", "target": "2\u20135\u00b0 down",
-                     "ok": -6 <= pitch <= -1}]
+                     "ok": -6 <= pitch <= -1, "fix": _fix(pitch, -6, -1, *NOSE_FIX, what="nose")}]
         if p in ("PITCH_UP", "PITCH_DOWN"):
             up = p == "PITCH_UP"
             return [{"label": "Nose", "now": f"{pitch:+.0f}\u00b0",
                      "target": "about 5\u00b0 up" if up else "about 5\u00b0 down",
-                     "ok": (2 <= pitch <= 9) if up else (-9 <= pitch <= -1)},
+                     "ok": (2 <= pitch <= 9) if up else (-9 <= pitch <= -1),
+                     "fix": _fix(pitch, 2 if up else -9, 9 if up else -1, *NOSE_FIX, what="nose")},
                     {"label": "Speed", "now": f"{tel.ias:.0f} kt",
                      "target": "falling" if up else "rising"}]
         if p in ROLL_STEPS:
             bank_ok = d["bank_lo"] - 2 <= abs(tel.bank) <= d["bank_hi"] + 2
             if self._stage == 0:
                 return [{"label": "Bank", "now": f"{abs(tel.bank):.0f}\u00b0",
-                         "target": f"{d['bank_lo']}\u2013{d['bank_hi']}\u00b0", "ok": bank_ok},
+                         "target": f"{d['bank_lo']}\u2013{d['bank_hi']}\u00b0", "ok": bank_ok,
+                         "fix": _fix(abs(tel.bank), d["bank_lo"] - 2, d["bank_hi"] + 2, *BANK_FIX,
+                                     what="bank", too=BANK_TOO)},
                         {"label": "Hold it", "now": f"{self._held:.0f} s",
                          "target": f"{self.roll_hold_s:.0f} s",
                          "pct": min(1.0, self._held / self.roll_hold_s)}]
             return [{"label": "Wings level", "now": f"{abs(tel.bank):.0f}\u00b0",
-                     "target": "under 5\u00b0", "ok": abs(tel.bank) < 5}]
+                     "target": "under 5\u00b0", "ok": abs(tel.bank) < 5,
+                     "fix": _fix(abs(tel.bank), None, 5, "", "roll the wings level", "bank", BANK_TOO)}]
         if p == "POWER":
             if self.mock:
                 up = max(0.0, alt - e["alt"])
@@ -1265,10 +1391,13 @@ class FamiliarizationEngine:
             return [{"label": "Steady", "now": f"{self._held:.0f} s", "target": f"{self.speed_s:.0f} s",
                      "pct": min(1.0, self._held / self.speed_s)},
                     {"label": "Speed", "now": f"{tel.ias:.0f} kt", "target": f"{lo}\u2013{hi} kt",
-                     "ok": lo <= tel.ias <= hi}]
+                     "ok": lo <= tel.ias <= hi,
+                     "fix": _fix(tel.ias, lo, hi, *SPEED_BY_POWER, what="speed", too=SPEED_TOO)}]
         height_row = {"label": "Height", "now": f"{_r(alt, 10):,} ft",
                       "target": f"{_r(e.get('alt', alt), 10):,} ft \u00b1{self.height_band:.0f} ft",
-                      "ok": abs(alt - e.get("alt", alt)) < self.height_band}
+                      "ok": abs(alt - e.get("alt", alt)) < self.height_band,
+                      "fix": _fix(alt, e.get("alt", alt) - self.height_band,
+                                  e.get("alt", alt) + self.height_band, *HEIGHT_FIX, what="height")}
         if p in LEVEL_OFF_STEPS:
             tgt = e.get("tgt", alt)
             if self._stage == 0:
@@ -1278,29 +1407,37 @@ class FamiliarizationEngine:
                 if p == "CLIMB_TO":
                     rows.append({"label": "Speed", "now": f"{tel.ias:.0f} kt",
                                  "target": f"{d['spd_lo']}\u2013{d['spd_hi']} kt",
-                                 "ok": d["spd_lo"] - 3 <= tel.ias <= d["spd_hi"] + 3})
+                                 "ok": d["spd_lo"] - 3 <= tel.ias <= d["spd_hi"] + 3,
+                                 "fix": _fix(tel.ias, d["spd_lo"] - 3, d["spd_hi"] + 3, *SPEED_BY_NOSE,
+                                             what="speed", too=SPEED_TOO)})
                 return rows
             return [{"label": "Level at", "now": f"{_r(alt, 10):,} ft",
                      "target": f"{tgt:,.0f} \u00b1{self.level_band:.0f} ft",
-                     "ok": abs(alt - tgt) < self.level_band},
+                     "ok": abs(alt - tgt) < self.level_band,
+                     "fix": _fix(alt, tgt - self.level_band, tgt + self.level_band, *HEIGHT_FIX,
+                                 what="height")},
                     {"label": "Steady", "now": f"{self._held:.0f} s", "target": f"{self.level_hold_s:.0f} s",
                      "pct": min(1.0, self._held / self.level_hold_s)}]
         if p == "GLIDE":
             rows = [{"label": "Speed", "now": f"{tel.ias:.0f} kt",
                      "target": f"{d['glide_lo']}\u2013{d['glide_hi']} kt",
-                     "ok": d["glide_lo"] <= tel.ias <= d["glide_hi"]}]
+                     "ok": d["glide_lo"] <= tel.ias <= d["glide_hi"],
+                     "fix": _fix(tel.ias, d["glide_lo"], d["glide_hi"], *SPEED_BY_NOSE,
+                                 what="speed", too=SPEED_TOO)}]
             if not self.mock:
                 rows.append({"label": "Throttle", "now": f"{tel.throttle * 100:.0f}%", "target": "idle",
-                             "ok": tel.throttle <= 0.15})
+                             "ok": tel.throttle <= 0.15, "fix": IDLE_FIX(tel.throttle)})
             return rows
         flaps_row = {"label": "Flaps", "now": f"{tel.flaps_deg:.0f}\u00b0",
-                     "target": f"full ({self.flaps_min:.0f}\u00b0+)", "ok": self._flaps_full(tel)}
+                     "target": f"full ({self.flaps_min:.0f}\u00b0+)", "ok": self._flaps_full(tel),
+                     "fix": _fix(tel.flaps_deg, self.flaps_min, None, "lower full flaps", what="flaps")}
         if p in ("SLOW_FLIGHT", "SLOW_FLIGHT_FLAPS"):
             lo, hi = (d["sf_lo"], d["sf_hi"]) if p == "SLOW_FLIGHT" else (d["sff_lo"], d["sff_hi"])
             rows = [{"label": "Steady", "now": f"{self._held:.0f} s", "target": f"{self.sf_hold_s:.0f} s",
                      "pct": min(1.0, self._held / self.sf_hold_s)},
                     {"label": "Speed", "now": f"{tel.ias:.0f} kt", "target": f"{lo}\u2013{hi} kt",
-                     "ok": lo <= tel.ias <= hi}]
+                     "ok": lo <= tel.ias <= hi,
+                     "fix": _fix(tel.ias, lo, hi, *SPEED_BY_POWER, what="speed", too=SPEED_TOO)}]
             return rows + ([flaps_row] if p == "SLOW_FLIGHT_FLAPS" else []) + [height_row]
         if p in STALLS:
             if self._done_t is not None:
@@ -1315,8 +1452,11 @@ class FamiliarizationEngine:
                 if not self.mock:
                     th = f"{tel.throttle * 100:.0f}%"
                     rows.append({"label": "Throttle", "now": th, "target": f"{self.stall_power * 100:.0f}%+",
-                                 "ok": tel.throttle >= self.stall_power} if p == "STALL_POWER_ON" else
-                                {"label": "Throttle", "now": th, "target": "idle", "ok": tel.throttle <= 0.15})
+                                 "ok": tel.throttle >= self.stall_power,
+                                 "fix": _fix(tel.throttle, self.stall_power, None, "add more power",
+                                             what="throttle")} if p == "STALL_POWER_ON" else
+                                {"label": "Throttle", "now": th, "target": "idle", "ok": tel.throttle <= 0.15,
+                                 "fix": IDLE_FIX(tel.throttle)})
                 return rows
             lost = max(0.0, self._upset.get("alt0", alt) - alt)
             rows = [{"label": "Speed", "now": f"{tel.ias:.0f} kt", "target": f"{self.recover_kt:.0f}+ kt",
@@ -1355,7 +1495,9 @@ class FamiliarizationEngine:
             t_in = self._upset.get("t_in")
             bank = d.get("std_bank", 15)
             return [{"label": "Bank", "now": f"{abs(tel.bank):.0f}\u00b0", "target": f"about {bank}\u00b0",
-                     "ok": abs(abs(tel.bank) - bank) <= 5},
+                     "ok": abs(abs(tel.bank) - bank) <= 5,
+                     "fix": (_fix(abs(tel.bank), bank - 5, bank + 5, *BANK_FIX, what="bank", too=BANK_TOO)
+                             if t_in else None)},
                     {"label": "Time", "now": f"{time.time() - t_in:.0f} s" if t_in else "bank to start",
                      "target": f"{self.timed_s:.0f} s"}]
         if p == "COMPASS_TURN":
@@ -1382,17 +1524,23 @@ class FamiliarizationEngine:
                 height_row = None
             if self._stage == 1:
                 return [{"label": "Wings level", "now": f"{abs(tel.bank):.0f}\u00b0",
-                         "target": "under 8\u00b0", "ok": abs(tel.bank) < 8}] + ([height_row] if height_row else [])
+                         "target": "under 8\u00b0", "ok": abs(tel.bank) < 8,
+                         "fix": _fix(abs(tel.bank), None, 8, "", "roll the wings level", "bank", BANK_TOO)}
+                        ] + ([height_row] if height_row else [])
             rows = [{"label": "Turned", "now": f"{_r(self._progress, 5)}\u00b0",
                      "target": f"about {deg:.0f}\u00b0",
                      "pct": min(1.0, self._progress / max(1.0, deg - 20))},
                     {"label": "Bank", "now": f"{abs(tel.bank):.0f}\u00b0",
                      "target": f"{d[k + 'bank_lo']}\u2013{d[k + 'bank_hi']}\u00b0",
-                     "ok": abs(tel.bank) >= bank - 8}]
+                     "ok": bank - 8 <= abs(tel.bank) <= self.bank_max(p),
+                     "fix": _fix(abs(tel.bank), bank - 8, self.bank_max(p), *BANK_FIX,
+                                 what="bank", too=BANK_TOO)}]
             if p in SLOW_TURNS:            # the turn only counts while it stays slow
                 rows.append({"label": "Speed", "now": f"{tel.ias:.0f} kt",
                              "target": f"{d['sf_lo']}\u2013{d['sf_hi']} kt",
-                             "ok": d["sf_lo"] <= tel.ias <= d["sf_hi"]})
+                             "ok": d["sf_lo"] <= tel.ias <= d["sf_hi"],
+                             "fix": _fix(tel.ias, d["sf_lo"], d["sf_hi"], *SPEED_BY_POWER,
+                                         what="speed", too=SPEED_TOO)})
             return rows + ([height_row] if height_row else [])
         if p == "FIND_AIRFIELD":
             f = self._field(tel)

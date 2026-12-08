@@ -176,11 +176,15 @@ class DemoPilot:
                     {"cmd": {"ap": True, "hdg": tgt, "alt": a0, "throttle": 0.6, "spd": eng.sf_kt},
                      "until": "heading", "tgt": tgt, "min_s": 3, "max_s": 50}]
         if p in ("MEDIUM_TURN_LEFT", "MEDIUM_TURN_RIGHT"):
-            # the autopilot turns the short way, so a half circle goes in two quarters
+            # the autopilot turns the short way, so a half circle needs two
+            # heading targets. The second goes in about 60 degrees into the
+            # turn, before the autopilot starts rolling out for the first --
+            # one steady bank all the way round, as a pilot flies it, not a
+            # roll out halfway and back in again
             want = -1 if p.endswith("_LEFT") else 1
             _, deg = eng.turn_target(p)
             return [{"cmd": {"ap": True, "hdg": (h0 + want * deg / 2) % 360, "alt": a0, "spd": 95},
-                     "until": "heading", "tgt": (h0 + want * deg / 2) % 360, "min_s": 3, "max_s": 40},
+                     "until": "yaw", "want": want, "deg": max(10.0, deg / 2 - 30), "max_s": 40},
                     {"cmd": {"ap": True, "hdg": (h0 + want * deg) % 360, "alt": a0, "spd": 95},
                      "until": "heading", "tgt": (h0 + want * deg) % 360, "min_s": 3, "max_s": 40}]
         return []

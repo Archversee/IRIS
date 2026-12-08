@@ -241,7 +241,7 @@ def build_flight_flow(rt):
                 return
             if ev.data.get("teleport"):
                 ev = await _teleport_step(ev, eng)
-            await rt.coach.say(phrases.render("LESSON_NOTE", ev.data), phase=phase)
+            await rt.coach.say(phrases.render("LESSON_NOTE", ev.data), phase=phase, task=True)
             if gen == rt.run_gen["n"] and rt.started.is_set():
                 await rt.coach.say(phrases.render("FAM_YOU_HAVE_CONTROL", {}), phase=phase)
         finally:
