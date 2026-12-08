@@ -286,6 +286,52 @@ py -3.12 -m venv .venv
 cd ..
 ```
 
+### 4.6 Avatar lip-sync (MuseTalk, optional)
+
+MAVIS's avatar can move its lips to match what it says. MAVIS runs
+[MuseTalk](https://github.com/TMElyralab/MuseTalk) beside itself and sends it each
+sentence. Without it, MAVIS still works: the avatar plays a general talking loop
+while it speaks.
+
+MuseTalk is about 11 GB, lives **outside this repo** (default
+`C:\Users\<user>\lipsync\MuseTalk`) and has its own Python environment. Its packages
+clash with MAVIS's, so never install them into MAVIS's `.venv`.
+
+**Needs:** an NVIDIA GPU with driver 570 or newer, Python 3.12 (§2) and about 11 GB
+free on C:.
+
+**Quick way:** double-click `MAVIS\ai-instructor\tools\setup_lipsync.bat`. It does every
+step by itself and skips the ones already done, so run it again after fixing a problem.
+
+What it does, in order (the same steps by hand, plus troubleshooting, are in
+[`MAVIS/ai-instructor/docs/LIPSYNC_SETUP.md`](MAVIS/ai-instructor/docs/LIPSYNC_SETUP.md)):
+
+1. Clones MuseTalk to `C:\Users\<user>\lipsync\MuseTalk`, at commit `2536eaf`.
+2. Makes its own Python 3.12 `.venv` in that folder.
+3. Installs PyTorch 2.11.0 with CUDA 12.8 (check: `torch.cuda.is_available()` prints `True`).
+4. Installs MuseTalk's libraries from a hand-picked list, **not** MuseTalk's
+   `requirements.txt` (it doesn't install on Python 3.12). It uses `mmcv-lite`, and
+   `mmpose` / `mmdet` with `--no-deps`, so no C++ compiler is needed.
+5. Adds a small `xtcocotools` stand-in that mmpose needs to load.
+6. Downloads the models from Hugging Face, about 4 GB, into `MuseTalk\models`.
+7. Prepares the avatar once (`tools/musetalk_batch.py --prepare-only` on
+   `frontend/public/media/avatar/idle.mp4`). If the avatar video ever changes, run this
+   again with `--redo-avatar`.
+8. Points `config.yaml` at it (§5): `avatar_lipsync.live: true`, plus `live_python`
+   (MuseTalk's `.venv\Scripts\python.exe`) and `live_musetalk` (the MuseTalk folder).
+9. Runs a speed test. About 0.3 s of rendering per second of speech is normal on an
+   RTX 4090/5090.
+
+**Check it works:** start MAVIS. Within about 40 s the log shows
+`live lip-sync: ready after NN s`, and spoken lines log `lip-synced`.
+
+> **Careful with `config.yaml`:** the two MuseTalk paths include the Windows user name,
+> and `config.yaml` is tracked in git. On a PC with a different user name, set your own
+> paths but don't commit them over another PC's.
+
+MuseTalk renders on the same GPU as MSFS. If the sim stutters while MAVIS talks, try
+`avatar_lipsync.live: false` to see whether lip-sync is the cause.
+
 ---
 
 ## 5. Configure MAVIS (`MAVIS/ai-instructor/config.yaml`)
@@ -301,6 +347,8 @@ cd ..
 | `voice.stt_model` | The Whisper speech-to-text model: `large-v3-turbo` (recommended, GPU) or `small.en` (fast, or when running on the CPU). See §4.3.2 |
 | `instructor.pin` | The PIN for the first instructor account seeded on first run |
 | `sop.tesseract_cmd` | `C:/Program Files/Tesseract-OCR/tesseract.exe` if Tesseract isn't on PATH |
+| `avatar_lipsync.live` | `true` to lip-sync the avatar with MuseTalk (§4.6), `false` for the plain talking loop |
+| `avatar_lipsync.live_python`, `avatar_lipsync.live_musetalk` | This PC's MuseTalk `.venv\Scripts\python.exe` and MuseTalk folder (§4.6) |
 
 MAVIS writes `SimConnect.cfg` itself from `sim.host` and `sim.port`, so don't
 edit that file by hand.
