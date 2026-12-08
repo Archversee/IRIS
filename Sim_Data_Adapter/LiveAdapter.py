@@ -60,6 +60,7 @@ best-effort and just stops with the process.
 """
 
 import json
+import logging
 import math
 import os
 import queue
@@ -168,8 +169,13 @@ def _session_status(session_id: str) -> str | None:
             data = json.loads(resp.read())
     except urllib.error.HTTPError as e:
         return "deleted" if e.code == 404 else None
-    except (urllib.error.URLError, TimeoutError, ValueError):
-        return None  # IRIS backend down/unreachable -- assume still running, don't stop on a guess
+    except Exception:
+        # IRIS backend down/unreachable/restarting -- assume still running,
+        # don't stop on a guess. Everything is caught: a connection dropped
+        # mid-reply raises RemoteDisconnected / ConnectionResetError /
+        # IncompleteRead, which aren't URLErrors, and used to kill the
+        # watcher thread -- after that End Session never stopped OBS again.
+        return None
     return "ended" if data.get("ended_at") else "running"
 
 
@@ -182,6 +188,15 @@ _RECENT_MAX = 5
 
 
 def session_end_watcher() -> None:
+    while True:
+        try:
+            _session_end_watch()
+        except Exception as e:     # never let this thread die: it's what stops OBS
+            print(f"[end-watcher] crashed ({e!r}); restarting it")
+            time.sleep(2)
+
+
+def _session_end_watch() -> None:
     signaled_end = None
     signaled_deleted: set[str] = set()
     while True:
@@ -224,54 +239,170 @@ OBS_INSTANCES = [
 ]
 
 
-def connect_obs_clients():
-    clients = []
-    for cfg in OBS_INSTANCES:
-        print(f"Connecting to OBS ({cfg['name']}) at {cfg['host']}:{cfg['port']}...")
-        client = obsws.ReqClient(host=cfg["host"], port=cfg["port"], timeout=5)
-        clients.append((cfg["name"], client))
-    return clients
+# Every OBS operation opens its own short-lived connection. One connection
+# kept open for the whole flight used to be the reason a recording sometimes
+# never stopped: if it had dropped mid-flight (OBS hiccup, sleep), StopRecord
+# just failed and nothing tried again. And obsws-python doesn't match replies
+# to requests, so after one timed-out request every later reply on that
+# connection was read as the answer to the wrong request.
+_OBS_TIMEOUT_S = 5            # connecting, and every request but StopRecord
+_OBS_STOP_TIMEOUT_S = 30      # OBS only answers StopRecord once the file is finished
+_STOP_CONFIRM_S = 15          # how long to watch for OBS to report it has stopped
+_STOP_RETRY_S = 5             # between tries while a stop isn't confirmed yet
+_START_CONFIRM_S = 5
+_STOP_GIVE_UP_S = 30 * 60     # stop retrying (loudly) after OBS has been unreachable this long
+
+_OBS_CFG = {cfg["name"]: cfg for cfg in OBS_INSTANCES}
+
+# obsws-python logs a full traceback for every failed request; this file
+# prints its own one-line message instead (a retry loop would flood the log).
+logging.getLogger("obsws_python").setLevel(logging.CRITICAL)
+
+
+class _Obs:
+    """`with _Obs(name) as c:` -- a fresh ReqClient, always closed after."""
+
+    def __init__(self, name: str, timeout: float = _OBS_TIMEOUT_S):
+        self.cfg, self.timeout, self.client = _OBS_CFG[name], timeout, None
+
+    def __enter__(self):
+        self.client = obsws.ReqClient(host=self.cfg["host"], port=self.cfg["port"], timeout=self.timeout)
+        return self.client
+
+    def __exit__(self, *exc):
+        try:
+            self.client.disconnect()
+        except Exception:
+            pass
+
+
+def obs_recording_active(name: str) -> bool | None:
+    """Whether OBS says it's recording right now; None if it can't be asked."""
+    try:
+        with _Obs(name) as c:
+            return bool(c.get_record_status().output_active)
+    except Exception:
+        return None
 
 
 _record_called: dict[str, float] = {}   # name -> when it was told to record
 
 
-def start_obs_recordings(clients):
-    for name, client in clients:
-        client.start_record()
-        _record_called[name] = time.time()
-        print(f"OBS ({name}) recording started")
+def start_obs_recordings() -> set[str]:
+    """Starts every OBS instance that's reachable; returns the names that are
+    now confirmed recording (one instance being down doesn't stop the other)."""
+    started = set()
+    for name in _OBS_CFG:
+        try:
+            with _Obs(name) as c:
+                if c.get_record_status().output_active:
+                    # main() stops leftovers before this, so this is one it
+                    # can't place: stop it so this flight gets its own file
+                    print(f"OBS ({name}) was already recording -- stopping that first.")
+                    _stop_one(name, None)
+            with _Obs(name) as c:
+                c.start_record()
+            _record_called[name] = time.time()
+        except Exception as e:
+            print(f"[obs] {name}: couldn't start recording ({e}); this screen won't be recorded this flight.")
+            continue
+        deadline = time.time() + _START_CONFIRM_S
+        while time.time() < deadline and not obs_recording_active(name):
+            time.sleep(0.5)
+        if obs_recording_active(name):
+            started.add(name)
+            print(f"OBS ({name}) recording started")
+        else:
+            print(f"[obs] {name}: told to record but OBS doesn't report recording; this screen won't be recorded.")
+    return started
 
 
-def _recording_started_at(name: str, client) -> float | None:
+def _recording_started_at(c, called: float | None) -> float | None:
     """When the running recording's first frame was (epoch seconds), from how
     long OBS says it has been recording: OBS starts a moment after it's told
     to. Review lines the video up with the flight by this."""
-    called = _record_called.get(name)
     try:
-        started = time.time() - client.get_record_status().output_duration / 1000
+        started = time.time() - c.get_record_status().output_duration / 1000
         # nowhere near when it was told to (e.g. paused in OBS for a while): don't trust it
         if called is None or abs(started - called) < 10:
             return started
     except Exception as e:
-        print(f"OBS ({name}): couldn't read the recording's length ({e})")
+        print(f"OBS: couldn't read the recording's length ({e})")
     return called
 
 
-def stop_obs_recordings(clients) -> list[dict]:
-    """Stops every OBS instance; returns what OBS saved:
-    [{path, screen, started_at}] (screen = the instance's name above)."""
-    recs = []
-    for name, client in clients:
-        started = _recording_started_at(name, client)
-        try:
-            resp = client.stop_record()
-            print(f"OBS ({name}) saved recording to {resp.output_path}")
-            if resp.output_path:
-                recs.append({"path": os.path.abspath(resp.output_path), "screen": name, "started_at": started})
-        except Exception as e:
-            print(f"Failed to stop OBS ({name}) recording cleanly: {e}")
-    return recs
+def _newest_recording(name: str, since: float | None) -> str | None:
+    """The file OBS most likely just wrote, for when StopRecord's reply (which
+    names it) was lost: the newest recording in OBS's output folder that was
+    created after this recording began."""
+    if since is None:
+        return None
+    try:
+        with _Obs(name) as c:
+            folder = c.get_record_directory().record_directory
+        best = None
+        for entry in os.scandir(folder):
+            if not entry.is_file() or os.path.splitext(entry.name)[1].lower() not in _RECORDING_EXTS:
+                continue
+            created = entry.stat().st_ctime
+            if created >= since - 30 and (best is None or created > best[0]):
+                best = (created, entry.path)
+        return best[1] if best else None
+    except Exception as e:
+        print(f"OBS ({name}): couldn't look for the recording file ({e})")
+        return None
+
+
+def _stop_one(name: str, called: float | None) -> tuple[dict | None, bool]:
+    """Stops one OBS instance and double-checks it, on a second, separate
+    connection, until OBS itself reports it isn't recording.
+    Returns (recording or None, confirmed stopped)."""
+    started, path = called, None
+    try:
+        with _Obs(name, timeout=_OBS_STOP_TIMEOUT_S) as c:
+            status = c.get_record_status()
+            if status.output_active:
+                started = _recording_started_at(c, called)
+                resp = c.stop_record()
+                path = getattr(resp, "output_path", None)
+    except Exception as e:
+        print(f"OBS ({name}): stop request failed ({e}) -- checking whether it stopped anyway")
+
+    confirmed, unreachable = False, 0
+    deadline = time.time() + _STOP_CONFIRM_S
+    while True:
+        active = obs_recording_active(name)
+        if active is False:
+            confirmed = True
+            break
+        unreachable = unreachable + 1 if active is None else 0
+        if time.time() >= deadline or unreachable >= 3:    # OBS down: the retry loop takes it from here
+            break
+        time.sleep(0.5)
+
+    if confirmed:
+        if not path and called is not None:
+            path = _newest_recording(name, started or called)
+        print(f"OBS ({name}) confirmed stopped; saved recording to {path or '(unknown file)'}")
+    else:
+        print(f"[obs] {name}: NOT confirmed stopped ({'unreachable' if active is None else 'still recording'}) "
+              f"-- will keep trying every {_STOP_RETRY_S}s")
+    rec = {"path": os.path.abspath(path), "screen": name, "started_at": started} if path else None
+    return rec, confirmed
+
+
+def stop_obs_recordings(names) -> tuple[list[dict], set[str]]:
+    """Stops these OBS instances; returns what OBS saved ([{path, screen,
+    started_at}], screen = the instance's name above) and which of them are
+    not yet confirmed stopped."""
+    recs, unconfirmed = [], set()
+    for name in names:
+        rec, ok = _stop_one(name, _record_called.get(name))
+        if rec:
+            recs.append(rec)
+        if not ok:
+            unconfirmed.add(name)
+    return recs, unconfirmed
 
 
 # Same-named siblings to remove too: with OBS's "Automatically remux to mp4"
@@ -959,35 +1090,81 @@ def main():
     if not _acquire_lock():
         return
     global SESSION_ID
-    obs_clients: list = []
     eye_bridge_started = False
-    recording = False  # whether OBS is currently recording for SESSION_ID
+    recording: set[str] = set()       # OBS instances recording for SESSION_ID right now
     saved: dict[str, list[str]] = {}  # session_id -> files OBS wrote for it (kept for discard)
+    discarded: list[str] = []         # sessions deleted (Finish & discard), newest last
+    # Stops not confirmed yet: instance name -> {sid, called, have_rec}. Retried
+    # every _STOP_RETRY_S until OBS itself reports it isn't recording, and
+    # before that instance is started again -- a recording that never stopped
+    # is what left Save Session / Review waiting for videos forever.
+    unconfirmed: dict[str, dict] = {}
+
+    def remember(sid: str, recs: list[dict], retry: bool = True) -> None:
+        if not recs:
+            return
+        if sid in discarded:        # a late-confirmed stop of a discarded session: delete, don't register
+            delete_recordings(sid, [r["path"] for r in recs])
+            return
+        register_recordings(sid, recs, retry)
+        saved[sid] = saved.get(sid, []) + [r["path"] for r in recs]   # Fly again: one session, several recordings
+        with _recent_lock:
+            if sid not in _recent_sids:
+                _recent_sids.append(sid)
+            while len(_recent_sids) > _RECENT_MAX:
+                saved.pop(_recent_sids.pop(0), None)
 
     def stop_and_remember(sid: str, retry: bool = True) -> None:
-        recs = stop_obs_recordings(obs_clients)
-        if recs:
-            register_recordings(sid, recs, retry)
-            saved[sid] = saved.get(sid, []) + [r["path"] for r in recs]   # Fly again: one session, several recordings
-            with _recent_lock:
-                if sid not in _recent_sids:
-                    _recent_sids.append(sid)
-                while len(_recent_sids) > _RECENT_MAX:
-                    saved.pop(_recent_sids.pop(0), None)
+        names = sorted(recording)
+        recording.clear()
+        recs, failed = stop_obs_recordings(names)
+        remember(sid, recs, retry)
+        got = {r["screen"] for r in recs}
+        for name in failed:
+            unconfirmed[name] = {"sid": sid, "called": _record_called.get(name), "have_rec": name in got,
+                                 "since": time.time()}
+
+    def retry_unconfirmed() -> None:
+        for name, info in list(unconfirmed.items()):
+            rec, ok = _stop_one(name, info["called"])
+            if rec and not info["have_rec"]:
+                remember(info["sid"], [rec])
+                info["have_rec"] = True
+            if ok:
+                print(f"OBS ({name}) stop for session {info['sid']} confirmed on retry.")
+                del unconfirmed[name]
+            elif obs_recording_active(name) is None and time.time() - info["since"] > _STOP_GIVE_UP_S:
+                print(f"[obs] WARNING: gave up stopping {name} for session {info['sid']} -- OBS unreachable for "
+                      f"{_STOP_GIVE_UP_S // 60} min. Check OBS: it may still be recording.")
+                del unconfirmed[name]
+
+    def start_recording(sid: str) -> None:
+        if not ENABLE_OBS_RECORDING:
+            return
+        retry_unconfirmed()     # a previous flight's recording must be stopped (and saved) first
+        recording.update(start_obs_recordings())
+        if not recording:
+            print(f"[obs] no OBS instance recording for {sid}; continuing without video.")
 
     try:
         threading.Thread(target=session_watcher, daemon=True).start()
         threading.Thread(target=session_end_watcher, daemon=True).start()
         while True:
-            kind, sid = _session_queue.get()
+            try:
+                kind, sid = _session_queue.get(timeout=_STOP_RETRY_S)
+            except queue.Empty:
+                if unconfirmed:
+                    retry_unconfirmed()
+                continue
 
             if kind == "deleted":
                 # Finish & discard: stop if it's still the one recording,
                 # then delete whatever OBS wrote for it.
-                if sid == SESSION_ID and recording and obs_clients:
+                discarded.append(sid)
+                del discarded[:-20]
+                if sid == SESSION_ID and recording:
                     print(f"Session {sid} discarded -- stopping recording.")
                     stop_and_remember(sid)
-                    recording = False
                 delete_recordings(sid, saved.pop(sid, []))
                 with _recent_lock:
                     if sid in _recent_sids:
@@ -997,20 +1174,9 @@ def main():
             if kind == "resume":
                 if sid != SESSION_ID or recording:
                     continue
-                if ENABLE_OBS_RECORDING and not obs_clients:
-                    try:
-                        obs_clients = connect_obs_clients()
-                    except Exception as e:
-                        print(f"[obs] couldn't connect ({e}); continuing without video recording.")
-                        obs_clients = []
-                if obs_clients:
-                    try:
-                        start_obs_recordings(obs_clients)
-                        recording = True
-                        print(f"Session {sid} flying again -- recording again.")
-                    except Exception as e:
-                        print(f"[obs] couldn't start recording ({e}); continuing without video recording.")
-                        obs_clients = []
+                start_recording(sid)
+                if recording:
+                    print(f"Session {sid} flying again -- recording again.")
                 continue
 
             if kind == "end":
@@ -1023,29 +1189,23 @@ def main():
                 if sid != SESSION_ID:
                     continue
                 print(f"Session {sid} ended -- stopping recording.")
-                if recording and obs_clients:
+                if recording:
                     stop_and_remember(sid)
-                recording = False
                 continue
 
             # kind == "start" -- if the previous session is still recording
             # (e.g. this adapter was launched mid-flight and never saw that
             # session's own "end" event), stop it before starting the new one.
-            if recording and obs_clients:
+            if recording:
                 print(f"New session started before {SESSION_ID} was seen as ended -- stopping its recording.")
                 stop_and_remember(SESSION_ID)
-                recording = False
 
             SESSION_ID = sid
             print(f"MAVIS session started: {SESSION_ID}")
 
             # Eye tracking first and unconditionally -- it must not depend on
-            # OBS being reachable at all. A previous version called
-            # connect_obs_clients() first with no try/except: if OBS wasn't
-            # running or refused the connection, that exception propagated
-            # all the way out of main() and killed the whole adapter process
-            # before eye_main() ever started, silently taking Smart Eye
-            # logging down with it.
+            # OBS being reachable at all (a failed OBS connection used to
+            # kill the whole adapter before eye_main() ever started).
             if not eye_bridge_started:
                 threading.Thread(target=eye_main, daemon=True).start()
                 eye_bridge_started = True
@@ -1060,26 +1220,17 @@ def main():
                         except Exception:
                             pass
 
-            if ENABLE_OBS_RECORDING and not obs_clients:
-                try:
-                    obs_clients = connect_obs_clients()
-                except Exception as e:
-                    print(f"[obs] couldn't connect ({e}); continuing without video recording this session.")
-                    obs_clients = []
-            if obs_clients:
-                try:
-                    start_obs_recordings(obs_clients)
-                    recording = True
-                except Exception as e:
-                    print(f"[obs] couldn't start recording ({e}); continuing without video recording this session.")
-                    obs_clients = []
-
+            start_recording(sid)
             print("Recording. Ctrl+C to stop the adapter entirely (fine to leave running between flights).")
     except KeyboardInterrupt:
         print("\nStopping...")
-        if recording and obs_clients and SESSION_ID:
+        if recording and SESSION_ID:
             # register them too: else deleting this session later leaves the files
             stop_and_remember(SESSION_ID, retry=False)   # exiting: one try, no background retry
+        if unconfirmed:
+            retry_unconfirmed()
+            for name, info in unconfirmed.items():
+                print(f"[obs] WARNING: {name} may still be recording (session {info['sid']}) -- stop it in OBS.")
     finally:
         _release_lock()
 
