@@ -33,7 +33,7 @@ export default function LiveSessionPicker({ loaded, error }) {
           <p>No MAVIS session is running. Start one and the live monitor will open automatically.</p>
           <div className="lsp-empty__actions">
             <button type="button" onClick={() => nav("/live/freeflight")}>Start Free Flight</button>
-            <button type="button" className="secondary" onClick={() => nav("/live")}>Open Basic Flight</button>
+            <button type="button" className="secondary" onClick={() => nav("/live")}>Start Basic Flight</button>
           </div>
         </div>
       )}

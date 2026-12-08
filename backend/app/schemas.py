@@ -26,6 +26,12 @@ class Session(SessionCreate):
     # What each flight in the session was ("Flight Familiarization", "Free Flight", ...),
     # in order, repeats removed; null when no flight was logged by MAVIS
     curricula: list[str] | None = None
+    # Sessions list: the instructor's review of the flight (null when nobody has yet).
+    # last_edit = the latest of sign-off, a rule verdict change, an edited debrief or debrief note.
+    signed_off_by: str | None = None
+    signed_off_at: datetime | None = None
+    last_edit_by: str | None = None
+    last_edit_at: datetime | None = None
 
 
 class SessionUpdate(BaseModel):

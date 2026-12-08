@@ -10,7 +10,7 @@ from __future__ import annotations
 from .incident_explain import KNOWLEDGE, compact_json
 from .progress import CAUSES, coaching_summary
 
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
 SECTIONS = ("Overview", "What went well", "What to work on", "Next flight")
 MAX_INCIDENTS = 15
 
@@ -116,6 +116,7 @@ STRICT RULES:
 - If there is a previous flight in the facts, say what got better or worse (only from those facts).
 - Units in full words: knots (never kt), feet (never ft), degrees (never deg or °), feet per minute
   (never fpm), seconds, percent.
+- Numbers in digits, with decimals: 4.5 seconds, 12 knots (never "four and a half seconds" or "twelve knots").
 - About 120-220 words in all. Plain text, no markdown other than the "- " points. Calm, specific,
   encouraging. No blame."""
 

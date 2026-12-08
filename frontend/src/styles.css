@@ -226,6 +226,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 .sidebar__tools-chev svg { width: 16px; height: 16px; }
 .sidebar__tools.is-open .sidebar__tools-chev { transform: rotate(180deg); }
 .sidebar__tools-list .sidebar__link { padding-left: 30px; }
+/* IRIS → Review: a group link with Sessions / Progress as sub tabs under it */
+.sidebar__group.is-open { color: var(--text); }
+.sidebar__sublink { padding-left: 30px; font-size: var(--fs-sm); }
+.sidebar__sublink svg { width: 16px; height: 16px; }
+.sidebar.is-collapsed .sidebar__sublink { padding-left: 0; }
 .sidebar.is-collapsed .sidebar__tools-toggle { justify-content: center; gap: 2px; padding: 8px 0; }
 .sidebar.is-collapsed .sidebar__tools-chev { margin-left: 0; }
 .sidebar.is-collapsed .sidebar__tools-chev svg { width: 12px; height: 12px; }
@@ -625,3 +630,6 @@ tbody tr:hover td { background: var(--inset); }
 .mg-pager__btns button.is-on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .mg-pager__btns button:disabled { opacity: .4; cursor: default; }
 .mg-pager__gap { padding: 0 4px; }
+
+/* Sessions list: the time under "Last edited" */
+.sess-when { font-size: var(--fs-xs); }

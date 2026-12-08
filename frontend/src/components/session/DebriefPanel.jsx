@@ -6,6 +6,7 @@
 import { memo, useEffect, useState } from "react";
 import { api } from "../../api/client.js";
 import { useAuth } from "../../auth/AuthContext.jsx";
+import EditText from "./EditText.jsx";
 
 export const RUNNING = (job) => !!job && job.state !== "done" && job.state !== "error";
 
@@ -48,6 +49,7 @@ function DebriefPanel({ sessionId, popped = false, onPop, onPutBack }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState("");
   const [tick, setTick] = useState(0);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     let alive = true, timer;
@@ -78,7 +80,7 @@ function DebriefPanel({ sessionId, popped = false, onPop, onPutBack }) {
             <span className="spacer" />
             {popped ? (
               <button type="button" className="rc-btn rev-popbtn" onClick={onPutBack}
-                title="Close this window and put Debrief and SOP rule checks back on the Review page">⇲ Put back</button>
+                title="Close this window and pop Debrief and SOP rule checks back on the Review page">⇲ Pop back</button>
             ) : (
               <button type="button" className="rc-btn rev-popbtn" onClick={onPop}
                 title="Open Debrief and SOP rule checks in their own window, e.g. on another monitor">⧉ Pop out</button>
@@ -108,18 +110,34 @@ function DebriefPanel({ sessionId, popped = false, onPop, onPutBack }) {
 
           {s ? (
             <section className="db-summary">
-              {s.sections.map((sec) => (
+              {isInstructor && !editing && (
+                <div className="rc-row">
+                  <button className="rc-btn db-edit-btn" onClick={() => setEditing(true)}
+                    title="Change the debrief text; the trainee sees your version">✎ Edit</button>
+                </div>
+              )}
+              {editing ? (
+                <EditText initial={s.text} rows={14}
+                  hint="Keep the headings (Overview:, What went well:, What to work on:, Next flight:) each on its own line; start points with “- ”."
+                  onCancel={() => setEditing(false)}
+                  onSave={async (text) => {
+                    const row = await api.editSummary(s.id, text);
+                    setD((x) => ({ ...x, summary: row }));
+                    setEditing(false);
+                  }} />
+              ) : s.sections.map((sec) => (
                 <div key={sec.title} className="db-sec">
                   <h3>{sec.title}</h3>
                   <Body text={sec.body} />
                 </div>
               ))}
-              {s.unsupported_numbers?.length > 0 && (
+              {!editing && s.unsupported_numbers?.length > 0 && (
                 <div className="inc-explain__warn">Check these numbers, they aren't in the measured facts: {s.unsupported_numbers.join(", ")}</div>
               )}
               <div className="rc-muted db-meta">
                 {s.requested_by === "auto" ? "Written automatically after the flight" : `Written for ${s.requested_by}`}
                 {" · "}{new Date(s.created_at).toLocaleString()}
+                {s.edited_at && <>{" · "}Edited by {s.edited_by} · {new Date(s.edited_at).toLocaleString()}</>}
               </div>
             </section>
           ) : !running && (
