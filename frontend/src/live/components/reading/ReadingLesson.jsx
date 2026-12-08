@@ -103,6 +103,8 @@ export default function ReadingLesson({ lessonId, data }) {
           <div className="mavis-rl__viewer" data-tour="rl-viewer">
           <CockpitViewer lessonId={lessonId} checkpoints={checkpoints} selectedId={selectedId} onPick={select} />
           </div>
+          {/* the text: 40% of the height under the tabs, the 3D view 60% */}
+          <div className="mavis-rl__text">
           <p className="muted mavis-rl__hint">{cfg.hint}</p>
           {selectedId ? (
             (() => {
@@ -124,6 +126,7 @@ export default function ReadingLesson({ lessonId, data }) {
           ) : (
             <p className="muted card mavis-rl__card" data-tour="rl-card">Click a highlighted point on the aircraft to bring up its checkpoint.</p>
           )}
+          </div>
         </>
       ) : (
         <ChecklistPanel
