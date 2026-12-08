@@ -10,10 +10,12 @@ import "../live/live.css";
 // Settings drawer) and the Controls guide -- ported from the original MAVIS
 // page's pop-ups (#boardView, #guideMenuView, #infoModal in web/static/index.html).
 
-function GuidePage({ title, sub, wide, children }) {
+// fit: the page fills the window and its content (the controls diagram)
+// scales to fit inside it -- no scrolling to see the whole picture
+function GuidePage({ title, sub, wide, fit, children }) {
   return (
-    <div className="mg-page">
-      <div className={"mg-card" + (wide ? " mg-card--wide" : "")}>
+    <div className={"mg-page" + (fit ? " mg-page--fit" : "")}>
+      <div className={"mg-card" + (wide ? " mg-card--wide" : "") + (fit ? " mg-card--fit" : "")}>
         <header className="mg-head">
           <h1>{title}</h1>
           {sub && <p>{sub}</p>}
@@ -147,7 +149,7 @@ export function ControlsGuidePage() {
   const [idx, setIdx] = useState(0);
   const src = GUIDE_IMAGES[idx];
   return (
-    <GuidePage title="Controls guide" sub="Left hand throttle · right hand stick · feet on the pedals." wide>
+    <GuidePage title="Controls guide" sub="Left hand throttle · right hand stick · feet on the pedals." wide fit>
       <div className="mg-diagram">
         {src ? (
           <img src={src} alt="Controls guide: throttle, rudder pedals and stick" onError={() => setIdx((i) => i + 1)} />

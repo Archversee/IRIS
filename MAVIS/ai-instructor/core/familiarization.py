@@ -300,6 +300,7 @@ class FamiliarizationEngine:
         self.descend_ft = float(ex.get("descend_ft", 500))
         self.step_max_s = float(ex.get("step_timeout_s", 180))
         self.hint_s = float(ex.get("hint_every_s", 35))
+        self.demonstrating = False               # the demo's to-do tracker (demo_tracker)
         # out of a band (bank, speed, height...): how long into the step before
         # it's called, how long out before it's called, and how often at most
         self.fix_grace_s = float(ex.get("fix_grace_s", 8))
@@ -583,11 +584,11 @@ class FamiliarizationEngine:
         """step_data prefix for a banked turn's bank band (med_bank_lo, ...)."""
         return "med_" if step in MEDIUM_TURNS else "slow_" if step in SLOW_TURNS else "steep_"
 
-    def bank_max(self, step: str) -> float:
-        """Most bank a banked turn still counts at (5 degrees past the band's
-        top); past it MAVIS says to ease off."""
+    def bank_range(self, step: str) -> tuple[int, int]:
+        """A banked turn's bank range, exactly as the card and MAVIS give it
+        (medium 25-35, steep 40-50): only turning inside it counts."""
         bank, _ = self.turn_target(step)
-        return _r(bank + 5, 5) + 5
+        return _r(bank - 5, 5), _r(bank + 5, 5)
 
     def stall_at(self, step: str) -> float:
         """Counts as stalled at or below this speed (full flaps stall slower)."""
@@ -952,31 +953,42 @@ class FamiliarizationEngine:
         if p in UPSET_STEPS:
             return self._upset_recovery(tel, dt)
         if p in BANKED_TURNS:
-            # the turn only counts while the card's boxes are met: bank in its
-            # range, height held (and speed, in the slow-flight turns). MAVIS
-            # says which one is off (FAM_OFF_TARGET), so they know why it stopped
-            bank, deg = self.turn_target(p)
+            # a degree only counts while the bank is inside the range given
+            # (medium 25-35, steep 40-50) -- not the roll-in or roll-out, not a
+            # bit shallow or steep -- and height held (and speed, in the
+            # slow-flight turns). The full turn has to be flown in range before
+            # the roll-out call. MAVIS says what's off (FAM_OFF_TARGET).
+            _, deg = self.turn_target(p)
             want = turn_dir(p)
-            lo, hi = self.speed_band.get(p, (0.0, 999.0))     # slow-flight turns: speed too
-            self._count_turn(tel, dt, want, bank - 8, self.bank_max(p), deg,     # the roll-out counts too
-                             others_ok=((self._no_height(p) or abs(tel.alt_msl - e["alt"]) < self.height_band)
-                                        and lo <= tel.ias <= hi))
             if self._stage == 0:
-                if self._progress >= deg - roll_out_lead(tel.bank):
+                b_lo, b_hi = self.bank_range(p)
+                if self.demonstrating:             # demo card: every degree turned (demo_tracker)
+                    b_lo, b_hi = 5, 90
+                lo, hi = self.speed_band.get(p, (0.0, 999.0))     # slow-flight turns: speed too
+                self._count_turn(tel, dt, want, b_lo, b_hi, deg, edges=False,
+                                 others_ok=((self._no_height(p) or abs(tel.alt_msl - e["alt"]) < self.height_band)
+                                            and lo <= tel.ias <= hi))
+                # (the demo's autopilot rolls out on its own short of the full
+                # turn: the last 10 degrees are its roll-out)
+                if self._progress >= deg - (10 if self.demonstrating else 0):
                     self._stage = 1
                     self._cue("FAM_ROLL_OUT")
                 return False
+            if self.demonstrating:                 # demo card: through the autopilot's roll-out too
+                self._count_turn(tel, dt, want, 5, 90, deg, edges=False)
+            else:
+                self._prev_turned = self._turned
             return abs(tel.bank) < 8
         return False
 
     def _count_turn(self, tel: Telemetry, dt: float, want: float, lo: float, hi: float, deg: float,
-                    others_ok: bool = True) -> None:
+                    others_ok: bool = True, edges: bool = True) -> None:
         """Add this tick's turning to the step's progress (the card's Turned)
         if it counts: the bank in its range [lo, hi] (and anything else the
-        step holds, `others_ok`). Every turn rolls in and out through a
-        shallow bank, so those degrees count too -- the roll-in once the bank
-        has reached its range, the roll-out in the last 25 degrees -- but a
-        turn flown too shallow throughout never counts."""
+        step holds, `others_ok`). edges (the basic turns): the roll-in and
+        roll-out through a shallow bank count too -- the roll-in once the
+        bank has reached its range, the roll-out in the last 25 degrees.
+        edges=False (medium / steep / slow turns): only inside the range."""
         step = max(0.0, (self._turned - self._prev_turned) * want)
         # never more than the aircraft can actually turn in the time: a jump
         # in the heading reading (pulled hard, near vertical, or a late
@@ -985,11 +997,11 @@ class FamiliarizationEngine:
         self._prev_turned = self._turned
         if not others_ok:
             return
-        b = tel.bank * want
+        b = round(tel.bank * want)               # whole degrees, as the card shows it
         if lo <= b <= hi:
-            self._progress += step + self._roll_in
+            self._progress += step + (self._roll_in if edges else 0.0)
             self._roll_in, self._reached = 0.0, True
-        elif 5 <= b < lo:
+        elif edges and 5 <= b < lo:
             if not self._reached:
                 self._roll_in += step            # rolling in: counts once it gets there
             elif self._progress >= deg - 25:
@@ -1552,9 +1564,12 @@ class FamiliarizationEngine:
             k = self.turn_key(p)
             if self._no_height(p):
                 height_row = None
-            turned_row = {"label": "Turned", "now": f"{_r(self._progress, 5)}\u00b0",
-                          "target": f"about {deg:.0f}\u00b0",
-                          "pct": min(1.0, self._progress / max(1.0, deg - 5))}
+            b_lo, b_hi = self.bank_range(p)
+            # only degrees flown with the bank in its range (_count_turn)
+            turned_row = {"label": "Turned", "now": f"{min(_r(self._progress, 5), round(deg))}\u00b0",
+                          "target": f"{deg:.0f}\u00b0 in range",
+                          # (the demo's autopilot settles a few degrees short)
+                          "pct": min(1.0, self._progress / max(1.0, deg - (5 if self.demonstrating else 0)))}
             if self._stage == 1:
                 return [turned_row,
                         {"label": "Wings level", "now": f"{abs(tel.bank):.0f}\u00b0",
@@ -1564,9 +1579,8 @@ class FamiliarizationEngine:
             rows = [turned_row,
                     {"label": "Bank", "now": f"{abs(tel.bank):.0f}\u00b0",
                      "target": f"{d[k + 'bank_lo']}\u2013{d[k + 'bank_hi']}\u00b0",
-                     "ok": bank - 8 <= abs(tel.bank) <= self.bank_max(p),
-                     "fix": _fix(abs(tel.bank), bank - 8, self.bank_max(p), *BANK_FIX,
-                                 what="bank", too=BANK_TOO)}]
+                     "ok": b_lo <= round(abs(tel.bank)) <= b_hi,     # as shown: 39.6 reads 40
+                     "fix": _fix(round(abs(tel.bank)), b_lo, b_hi, *BANK_FIX, what="bank", too=BANK_TOO)}]
             if p in SLOW_TURNS:            # the turn only counts while it stays slow
                 rows.append({"label": "Speed", "now": f"{tel.ias:.0f} kt",
                              "target": f"{d['sf_lo']}\u2013{d['sf_hi']} kt",
@@ -1659,6 +1673,10 @@ class FamiliarizationEngine:
         t.briefing_done = True
         t._demo_skip = set(self.detector.ORDER[1:-1]) - set(shown)
         t.todo_title = "To do \u00b7 MAVIS demonstrating"
+        # the autopilot banks to about 25 degrees, the bottom edge of a medium
+        # turn's range: the demo's card counts every degree it really turns
+        # (it's MAVIS flying, nothing is graded); the trainee's only in range
+        t.demonstrating = True
         return t
 
     def demo_step(self, step: str, tel: Telemetry) -> None:
