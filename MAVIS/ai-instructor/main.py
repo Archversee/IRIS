@@ -209,6 +209,8 @@ async def amain(cfg):
     coach = Coach(cfg["coach"], aircraft, rt.speak, transcript)
     rt.coach = coach
     coach.live_tel = lambda: state.get("tel")   # for stale-callout suppression
+    # a step's target call is checked again (and its number refreshed) just before it's said
+    coach.recheck = lambda ev: rt.engine.recheck(ev) if hasattr(rt.engine, "recheck") else True
     coach.interrupt = rt.stop_speech            # turn / safety calls cut off lesser lines
     await coach.check_llm()
 

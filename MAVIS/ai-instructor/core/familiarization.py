@@ -94,6 +94,22 @@ def _r(x: float, step: float) -> int:
     return int(round(x / step) * step)
 
 
+def _off_side(f: dict) -> str | None:
+    """Which way a row's value is out of its band ("low" / "high"), if it is
+    and there's a fix to say for it (a row's "fix", from _fix)."""
+    v = f["val"]
+    return ("low" if f["lo"] is not None and v < f["lo"] and f["low"] else
+            "high" if f["hi"] is not None and v > f["hi"] and f["high"] else None)
+
+
+def _said_now(r: dict, what: str) -> str:
+    """A row's value as FAM_OFF_TARGET says it ("+3\u00b0" nose -> "3\u00b0 up")."""
+    if what != "nose":
+        return r["now"]
+    v = r["fix"]["val"]
+    return f"{abs(v):.0f}\u00b0 {'up' if v >= 0 else 'down'}"
+
+
 def _fix(val: float, lo: float | None, hi: float | None, low: str = "", high: str = "",
          what: str = "", too: tuple[str, str] = ("too low", "too high")) -> dict:
     """A readout row's "fix": the live value, the band it should be in, and what
@@ -1234,9 +1250,7 @@ class FamiliarizationEngine:
             f = r.get("fix")
             if not f:
                 continue
-            v = f["val"]
-            side = ("low" if f["lo"] is not None and v < f["lo"] and f["low"] else
-                    "high" if f["hi"] is not None and v > f["hi"] and f["high"] else None)
+            side = _off_side(f)
             if side:
                 prev = self._off.get(r["label"])
                 offs[r["label"]] = prev if prev and prev[0] == side else (side, now)
@@ -1254,8 +1268,7 @@ class FamiliarizationEngine:
             self._last_fix, self._last_fix_label = now, lbl
             return [CoachEvent("FAM_OFF_TARGET", "nudge", {
                 "phase": self.phase, "what": what, "What": what[:1].upper() + what[1:],
-                "now": (r["now"] if what != "nose" else          # "+3\u00b0" -> "3\u00b0 up"
-                        f"{abs(f['val']):.0f}\u00b0 {'up' if f['val'] >= 0 else 'down'}"),
+                "label": lbl, "side": side, "now": _said_now(r, what),
                 # a word target ("idle", "hands off") is already in the fix: not said twice
                 "aim": r["target"] if any(c.isdigit() for c in r["target"]) else "",
                 "fix": fix, "Fix": fix[:1].upper() + fix[1:],
@@ -1272,6 +1285,26 @@ class FamiliarizationEngine:
                 "phase": self.phase, "title": title, "title_lc": title[:1].lower() + title[1:],
                 "say_meters": self._meters}, cooldown_s=0)]
         return []
+
+    def recheck(self, ev: CoachEvent) -> bool:
+        """Asked by the coach just before it says a line (Coach.recheck): a
+        target call can wait several seconds in the queue, and by then the
+        bank it quoted is long gone ("Bank is 19" said at 39, or once level).
+        FAM_OFF_TARGET: dropped unless that row is still off the same way, and
+        its number is the live one. FAM_TASK_REMIND: the live targets. Both
+        dropped once their step is over or frozen."""
+        if ev.code not in ("FAM_OFF_TARGET", "FAM_TASK_REMIND"):
+            return True
+        if ev.data.get("phase") != self.phase or self.held:
+            return False
+        if ev.code == "FAM_TASK_REMIND":
+            ev.data["say_meters"] = self._meters
+            return True
+        r = next((r for r in self._raw if r.get("label") == ev.data.get("label")), None)
+        if not r or not r.get("fix") or _off_side(r["fix"]) != ev.data.get("side"):
+            return False
+        ev.data["now"] = _said_now(r, ev.data.get("what", ""))
+        return True
 
     def tick(self, tel: Telemetry, ctrl: ControlSample) -> list[CoachEvent]:
         self.geom = self._geo.geometry(tel)

@@ -65,6 +65,10 @@ def rank(ev: CoachEvent) -> int:
     # ...or a call that marks itself urgent (core/variations.py)
     if ev.code in _URGENT or ev.data.get("urgent"):
         return RANK_URGENT
+    # the step's instruction goes before that step's own nudges ("bank is 5,
+    # bank more"), or they keep pushing it back until it's dropped
+    if ev.code in TASK_LINES:
+        return SAY_RANK
     return ev.priority     # info 0, nudge 1, correction 2
 
 
@@ -113,6 +117,10 @@ class Coach:
         self._speech_lock = asyncio.Lock()   # one voice at a time, never overlap
         self._last_spoken = 0.0
         self.live_tel = None                 # callable -> current telemetry dict
+        # callable(ev) -> False to drop it: asked just before a line is said
+        # (after any wait in the queue), so a step's target call is still true
+        # and its number is the live one (FamiliarizationEngine.recheck)
+        self.recheck = None
         self._recent: list[str] = []
         self._seq = 0
         self.llm_ok = True
@@ -258,7 +266,9 @@ class Coach:
                 age = time.time() - ev.t
                 # turn cues and lesson teaching points follow a phase call that
                 # takes several seconds to speak, so they get a longer shelf life
-                limit = (25.0 if ev.code.startswith("TURN_") or ev.code in ("LESSON_NOTE", "TASK_REPEAT")
+                # (a step's instruction: kept while its step lasts -- new_phase drops it after)
+                limit = (90.0 if ev.code in TASK_LINES
+                         else 25.0 if ev.code.startswith("TURN_") or ev.code == "TASK_REPEAT"
                          else 12.0 if ev.code in _PART_CUES
                          else max_age.get(ev.severity, 3.0))
                 if age > limit:
@@ -267,7 +277,8 @@ class Coach:
                     continue
                 self._freshen(ev)   # refresh any spoken numbers to live values
                 gap = time.time() - self._last_spoken
-                need = 0.0 if r >= RANK_URGENT else gap_for.get(ev.severity, self.min_gap)
+                need = (0.0 if r >= RANK_URGENT else 2.0 if ev.code in TASK_LINES
+                        else gap_for.get(ev.severity, self.min_gap))
                 if ev.code.startswith("TURN_"):
                     since_turn = time.time() - self._last_turn_spoken
                     if self._last_turn_spoken and since_turn < 12.0:
@@ -275,6 +286,8 @@ class Coach:
                 if gap < need and not await self._wait(need - gap, r):
                     put_back((neg_r, seq, ev))   # something more important first
                     continue
+                if self.recheck and not self.recheck(ev):
+                    continue                     # no longer true (or the step moved on)
                 text = await self.phrase(ev)
                 if self._outranked(r):           # arrived while the LLM was phrasing
                     put_back((neg_r, seq, ev))
