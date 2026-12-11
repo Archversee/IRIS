@@ -10,7 +10,6 @@ import time
 
 from agent.router import Decision, IntentRouter
 from agent.tools import Tool, ToolRegistry
-from runtime.task_query import is_task_query, task_answer, task_summary
 
 log = logging.getLogger("main")     # same logger name as before the move: log lines unchanged
 
@@ -130,12 +129,6 @@ def build_chat(rt, state, coach, loop, retry):
             if not running:                       # still in the briefing: the demo just won't start
                 await coach.say("Okay, no demo. You'll fly it yourself after the briefing.")
             return
-        # --- "what's my task?": read the active step off the to-do card. The
-        #     chat model never saw that card, so it used to make up a turn
-        #     from the heading ("turn left 30 degrees") instead (task_query) ---
-        if is_task_query(t):
-            await coach.say(task_answer(rt, t))
-            return
         # --- UI intents: controls guide ---
         if re.search(r"(close|hide|remove).{0,20}(guide|diagram|picture)", t):
             state["ui_cmd"] = {"action": "close_guide", "seq": time.time()}
@@ -241,7 +234,7 @@ def build_chat(rt, state, coach, loop, retry):
                    for name, k in (("airspeed_knots", "ias"), ("height_feet", "alt_msl"),
                                    ("heading_degrees", "hdg"), ("flaps_degrees", "flaps_deg"),
                                    ("local_time_h", "local_time_h"))}
-        await coach.answer(text, snippet, rt.engine.phase, task=task_summary(rt))
+        await coach.answer(text, snippet, rt.engine.phase)
 
     # ---------- agentic tool layer (Phase 1: conversational tool-router) ----------
     # The rule-based intents in chat() still run first and stay authoritative; this
