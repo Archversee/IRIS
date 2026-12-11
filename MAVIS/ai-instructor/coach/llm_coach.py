@@ -380,14 +380,23 @@ class Coach:
                 return ans
         return None
 
-    async def answer(self, question: str, tel_snippet: dict, phase: str) -> str:
+    async def answer(self, question: str, tel_snippet: dict, phase: str, task: str = "") -> str:
         # kept short on purpose: it's read aloud mid-flight and shown in chat
+        # task: the step the student is on, off the to-do card (runtime/task_query).
+        # Without it the model only had a heading to go on, and answered "what do
+        # I do" with a made-up turn ("turn left 30 degrees").
+        task_txt = (f"The student's current task: {task}\n"
+                    "If they ask what their task is or what to do, answer from that task. "
+                    if task else "")
         sys = (phrases.PERSONA +
                f"\nMAVIS stands for {phrases.MAVIS_ACRONYM}, answer plainly if asked.\n"
                "The student just asked a question mid-lesson. Answer in one or two short "
                "spoken sentences, 25 words at most in total. No preamble, no filler.\n"
                f"Aircraft facts:\n{self.aircraft.get('facts','')}\n"
                f"Current phase: {phase}. Telemetry: {tel_snippet}\n"
+               + task_txt +
+               "Never invent a heading to fly, a turn, or a number that isn't in the task "
+               "or the telemetry; the heading is where the nose points now, not an instruction.\n"
                "If asked the current time, use local_time_h from telemetry (decimal hours, "
                "e.g. 10.0 = 1000 HRS), never invent a clock time.")
         # (the trainee's question is already logged to the transcript by the caller)
