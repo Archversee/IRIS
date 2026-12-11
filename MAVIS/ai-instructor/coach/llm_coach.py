@@ -30,6 +30,7 @@ VERBATIM = frozenset({
     "FAM_TARGET_HINT", "FAM_CP_REACHED", "FAM_DIVERT_DONE", "FAM_DIVERT_WIDE", "FAM_STEP_DONE",   # never reworded
     "FAM_TIMED_ROLL_OUT", "FAM_TIMED_GOOD", "FAM_TIMED_MORE", "FAM_TIMED_LESS",
     "FAM_COMPASS_GOOD", "FAM_COMPASS_FIX",
+    "FAM_OFF_TARGET", "FAM_TASK_REMIND",   # numbers from the to-do card: never reworded
     "SINK_HIGH_FAST",   # the fix is the nose, not power: never reworded into "add power"
     "ALT_LOW_FAST", "ALT_HIGH_SLOW", "FAM_FAST_DIVE",   # same: nose, not power
     "SPEED_FAST_LEVEL", "SPEED_SLOW_LEVEL",             # level flight: power, not nose
@@ -51,6 +52,12 @@ _URGENT = frozenset({"TURN_CROSSWIND", "TURN_DOWNWIND", "TURN_BASE", "TURN_FINAL
                      "PHASE_ENTER_GO_AROUND"})
 SAY_RANK = 2   # lines said directly (answers, chat replies): cut off only by urgent/safety
 
+# A step's instruction (what to do, and its targets): if a safety line -- an
+# SOP rule, "getting low" -- cuts it off, it's said again afterwards, or the
+# trainee fixes the rule and has no idea what the task was.
+TASK_LINES = frozenset({"LESSON_NOTE"})
+TASK_REPEATS = 2   # at most this many times for one line
+
 
 def rank(ev: CoachEvent) -> int:
     if ev.severity == "safety":
@@ -58,6 +65,10 @@ def rank(ev: CoachEvent) -> int:
     # ...or a call that marks itself urgent (core/variations.py)
     if ev.code in _URGENT or ev.data.get("urgent"):
         return RANK_URGENT
+    # the step's instruction goes before that step's own nudges ("bank is 5,
+    # bank more"), or they keep pushing it back until it's dropped
+    if ev.code in TASK_LINES:
+        return SAY_RANK
     return ev.priority     # info 0, nudge 1, correction 2
 
 
@@ -106,6 +117,10 @@ class Coach:
         self._speech_lock = asyncio.Lock()   # one voice at a time, never overlap
         self._last_spoken = 0.0
         self.live_tel = None                 # callable -> current telemetry dict
+        # callable(ev) -> False to drop it: asked just before a line is said
+        # (after any wait in the queue), so a step's target call is still true
+        # and its number is the live one (FamiliarizationEngine.recheck)
+        self.recheck = None
         self._recent: list[str] = []
         self._seq = 0
         self.llm_ok = True
@@ -116,6 +131,7 @@ class Coach:
         self._speaking_phase: str | None = None  # the leg / step that line belongs to
         self._skip_gap = False                   # next line without the usual pause (new_phase)
         self.interrupt = None   # fn() that cuts off the line being spoken (rt.stop_speech)
+        self._speaking_task: dict | None = None  # the task line being spoken (TASK_LINES)
 
     @property
     def busy(self) -> bool:
@@ -134,6 +150,17 @@ class Coach:
                 and r > self._speaking_rank):
             log.info("%s cuts off a less important line", ev.code)
             self.interrupt()
+            task = self._speaking_task
+            # a safety line cut off the step's instruction: say it again after
+            # (a turn / roll-out call cutting in means they're already doing it)
+            if r >= RANK_SAFETY and task and task["tries"] < TASK_REPEATS:
+                self._speaking_task = None
+                log.info("task line cut off by %s: saying it again after", ev.code)
+                self._seq += 1
+                again = CoachEvent("TASK_REPEAT", "correction", {   # short gap: before the next rule
+                    "phase": task["phase"], "text": task["text"], "tries": task["tries"] + 1},
+                    cooldown_s=0)
+                self.queue.put_nowait((-rank(again), self._seq, again))
 
     def new_phase(self, phase: str | None) -> None:
         """The trainee got ahead (took off, turned, landed before MAVIS was
@@ -239,7 +266,9 @@ class Coach:
                 age = time.time() - ev.t
                 # turn cues and lesson teaching points follow a phase call that
                 # takes several seconds to speak, so they get a longer shelf life
-                limit = (25.0 if ev.code.startswith("TURN_") or ev.code == "LESSON_NOTE"
+                # (a step's instruction: kept while its step lasts -- new_phase drops it after)
+                limit = (90.0 if ev.code in TASK_LINES
+                         else 25.0 if ev.code.startswith("TURN_") or ev.code == "TASK_REPEAT"
                          else 12.0 if ev.code in _PART_CUES
                          else max_age.get(ev.severity, 3.0))
                 if age > limit:
@@ -248,7 +277,8 @@ class Coach:
                     continue
                 self._freshen(ev)   # refresh any spoken numbers to live values
                 gap = time.time() - self._last_spoken
-                need = 0.0 if r >= RANK_URGENT else gap_for.get(ev.severity, self.min_gap)
+                need = (0.0 if r >= RANK_URGENT else 2.0 if ev.code in TASK_LINES
+                        else gap_for.get(ev.severity, self.min_gap))
                 if ev.code.startswith("TURN_"):
                     since_turn = time.time() - self._last_turn_spoken
                     if self._last_turn_spoken and since_turn < 12.0:
@@ -256,6 +286,8 @@ class Coach:
                 if gap < need and not await self._wait(need - gap, r):
                     put_back((neg_r, seq, ev))   # something more important first
                     continue
+                if self.recheck and not self.recheck(ev):
+                    continue                     # no longer true (or the step moved on)
                 text = await self.phrase(ev)
                 if self._outranked(r):           # arrived while the LLM was phrasing
                     put_back((neg_r, seq, ev))
@@ -270,9 +302,11 @@ class Coach:
                 self._working = False
 
     async def say(self, text: str, who="instructor", phase=None, speak=True, rank=SAY_RANK,
-                  event: CoachEvent | None = None):
+                  event: CoachEvent | None = None, task: bool = False):
         """event: the CoachEvent this line voices; its code / severity / data
-        go into the transcript so IRIS can tell which callouts got a response."""
+        go into the transcript so IRIS can tell which callouts got a response.
+        task: the step's instruction (also any event in TASK_LINES, or a
+        repeat of one) -- said again if a safety line cuts it off (submit)."""
         if who != "trainee":               # one way of writing units: "knots", "degrees", "feet"
             text = standard_units(text)
         async with self._speech_lock:      # serialize: finish speaking before the next line
@@ -284,14 +318,21 @@ class Coach:
             if who == "instructor" and speak:   # speak=False: shown in chat only
                 self._speaking_rank = rank      # (e.g. lines voiced by the intro video)
                 self._speaking_phase = phase
+                code = event.code if event is not None else ""
+                if task or code in TASK_LINES or code == "TASK_REPEAT":
+                    self._speaking_task = {"text": text, "phase": phase,
+                                           "tries": event.data.get("tries", 0) if code == "TASK_REPEAT" else 0}
                 try:
                     await self.speak_fn(text)
                 finally:
                     self._speaking_rank = None
                     self._speaking_phase = None
+                    self._speaking_task = None
 
     # ---------- phrasing ----------
     async def phrase(self, ev: CoachEvent) -> str:
+        if ev.code == "TASK_REPEAT":          # word for word what was cut off
+            return ev.data.get("text", "")
         fallback = phrases.render(ev.code, ev.data)
         # scripted / timing-critical lines are spoken verbatim
         if (ev.code in VERBATIM or ev.code.startswith(("PHASE_ENTER_", "VAR_"))
@@ -339,14 +380,23 @@ class Coach:
                 return ans
         return None
 
-    async def answer(self, question: str, tel_snippet: dict, phase: str) -> str:
+    async def answer(self, question: str, tel_snippet: dict, phase: str, task: str = "") -> str:
         # kept short on purpose: it's read aloud mid-flight and shown in chat
+        # task: the step the student is on, off the to-do card (runtime/task_query).
+        # Without it the model only had a heading to go on, and answered "what do
+        # I do" with a made-up turn ("turn left 30 degrees").
+        task_txt = (f"The student's current task: {task}\n"
+                    "If they ask what their task is or what to do, answer from that task. "
+                    if task else "")
         sys = (phrases.PERSONA +
                f"\nMAVIS stands for {phrases.MAVIS_ACRONYM}, answer plainly if asked.\n"
                "The student just asked a question mid-lesson. Answer in one or two short "
                "spoken sentences, 25 words at most in total. No preamble, no filler.\n"
                f"Aircraft facts:\n{self.aircraft.get('facts','')}\n"
                f"Current phase: {phase}. Telemetry: {tel_snippet}\n"
+               + task_txt +
+               "Never invent a heading to fly, a turn, or a number that isn't in the task "
+               "or the telemetry; the heading is where the nose points now, not an instruction.\n"
                "If asked the current time, use local_time_h from telemetry (decimal hours, "
                "e.g. 10.0 = 1000 HRS), never invent a clock time.")
         # (the trainee's question is already logged to the transcript by the caller)
