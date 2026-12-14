@@ -61,6 +61,7 @@ experienced student pilot flying a Cessna 172 circuit at Paya Lebar. MAVIS stand
   (never deg or the ° sign), "feet per minute" (never fpm), "percent", "nautical miles"."""
 
 TEMPLATES = {
+    "TAKEOFF_FLAPS": ["Hold on, set the flaps to {deg} degrees before we take off."],
     "PHASE_ENTER_TAKEOFF_ROLL": ["Here we go. Push the throttle lever all the way forward, nice and smooth."],
     "PHASE_ENTER_CLIMB_OUT": ["Lovely, we're airborne. Hold {speed} knots and keep climbing straight ahead."],
     "PHASE_ENTER_CROSSWIND": ["Beautiful turn. Keep climbing up to {alt} feet. That's our circuit height."],
@@ -171,8 +172,8 @@ TEMPLATES = {
     "FAM_THROTTLE_BACK": ["Good, now bring the throttle back to where it was."],
     "FAM_LEVEL_OFF": ["Nearly there, ease the nose over and level off."],
     "FAM_FIELD_HINT": ["Paya Lebar: {clock} o'clock, about {dist_nm} miles. Fly heading {brg_lo} to {brg_hi}."],
-    "FAM_DEBRIEF": ["That's Paya Lebar on the nose. Well found. Runway start after your score."],
-    "FAM_DEBRIEF_DONE": ["That's every step done. Nicely flown. Runway start after your score."],
+    "FAM_DEBRIEF": ["That's Paya Lebar on the nose. Well found."],
+    "FAM_DEBRIEF_DONE": ["That's every step done. Nicely flown."],
     "FAM_YOU_HAVE_CONTROL": ["You have control."],
     "FAM_DEMO_START": ["Watch me first. I have control."],
     "FAM_DEMO_END": ["Your turn now, same steps."],
@@ -229,6 +230,7 @@ SWITCH_FLAPS = {
 # coached callout. Anything not listed here falls back to the warm layman line.
 # INTRO lines live in TEMPLATES (INTRO_BEGINNER / INTRO_TRAINING), not overridden by tone.
 PILOT_TEMPLATES = {
+    "TAKEOFF_FLAPS": ["Flaps {deg} before take-off."],
     "PHASE_ENTER_TAKEOFF_ROLL": ["Cleared for take-off."],
     "PHASE_ENTER_CLIMB_OUT": ["Airborne. Climb at {speed} knots, Vy, wings level."],
     "PHASE_ENTER_CROSSWIND": ["Crosswind leg. Continue the climb to circuit altitude, {alt} feet."],
@@ -308,8 +310,8 @@ PILOT_TEMPLATES = {
     "FAM_THROTTLE_BACK": ["Power back to cruise."],
     "FAM_LEVEL_OFF": ["Approaching altitude, level off."],
     "FAM_FIELD_HINT": ["Paya Lebar, {clock} o'clock, {dist_nm} miles. Heading {brg_lo} to {brg_hi}."],
-    "FAM_DEBRIEF": ["Field on the nose. Exercise complete. Runway start after the debrief."],
-    "FAM_DEBRIEF_DONE": ["Exercise complete. Runway start after the debrief."],
+    "FAM_DEBRIEF": ["Field on the nose. Exercise complete."],
+    "FAM_DEBRIEF_DONE": ["Exercise complete."],
     "FAM_YOU_HAVE_CONTROL": ["You have control."],
     "FAM_DEMO_START": ["Demonstration. I have control."],
     "FAM_DEMO_END": ["Your turn, same sequence."],

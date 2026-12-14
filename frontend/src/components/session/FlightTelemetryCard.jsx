@@ -293,7 +293,7 @@ function Numbers({ cur }) {
         <RO k="Rudder" v={fmt(cur.rudder_position, 2)} />
         <RO k="Elev trim" v={`${fmt(cur.elevator_trim_pct)}%`} />
         <RO k="Aileron trim" v={`${fmt(cur.aileron_trim_pct)}%`} />
-        <RO k="Flaps" v={`${fmt(cur.flaps_handle_pct, 0)}%`} />
+        <RO k="Flaps" v={flapsText(cur)} />
         <RO k="Gear" v={cur.gear_handle_position ? "DOWN" : "UP"} />
       </div>
       <div className="ro-group">
@@ -314,6 +314,13 @@ const FLAPS_FULL_DEG = 30;
 function withDerived(row) {
   if (!row || num(row.flaps_handle_pct) != null || num(row.flaps_deg) == null) return row;
   return { ...row, flaps_handle_pct: clamp01(row.flaps_deg / FLAPS_FULL_DEG) * 100 };
+}
+
+// Shown as the flap angle, as the lever is marked (full = 30°), not as % of travel.
+function flapsText(row) {
+  const deg = num(row.flaps_deg)
+    ?? (num(row.flaps_handle_pct) == null ? null : (row.flaps_handle_pct / 100) * FLAPS_FULL_DEG);
+  return `${fmt(deg, 0)}°`;
 }
 
 // `live` (Live Monitor): the bank + heading dials, the step's allowed ranges
@@ -376,7 +383,7 @@ function FlightTelemetryCard({ cur: rawCur, altMax, bands, live = false }) {
               text={(x) => (Math.abs(x) < 0.08 ? "center" : x < 0 ? "left" : "right")}
               title="Rudder pedals. Middle = centred." />
             <VBar label="FLAPS" value={num(cur.flaps_handle_pct) == null ? null : cur.flaps_handle_pct / 100}
-              color="var(--ft-warn)" text={`${fmt(cur.flaps_handle_pct, 0)}%`}
+              color="var(--ft-warn)" text={flapsText(cur)}
               title="Wing flaps, for flying slowly on approach and landing." />
             <CenterBar label="TRIM" value={num(cur.elevator_trim_pct) == null ? null : cur.elevator_trim_pct / 100}
               text={(x) => (Math.abs(x) < 0.05 ? "neutral" : `${x > 0 ? "nose up" : "nose dn"} ${Math.round(Math.abs(x) * 100)}%`)}

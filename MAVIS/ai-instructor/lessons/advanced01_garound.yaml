@@ -1,4 +1,6 @@
 name: "Go-Around"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Fly one circuit, go around when I call it, and climb straight ahead to 1,000 feet."
 # Advanced Flight. Same circuit as Your First Circuit, from runway 02 at Paya Lebar.
 # On final MAVIS calls "Go around!" at a random height (go_around.call_agl_ft);
 # the trainee applies full power, pitches for the climb and brings the flaps up
@@ -70,7 +72,7 @@ briefing:
     "go around". It could come any time below about 300 feet. When I call it:
     throttle all the way forward, nose up to the horizon, flaps up one notch,
     then climb straight ahead along the runway to 1,000 feet. No turns. At
-    1,000 feet the lesson's done, and I'll put us back on the runway.
+    1,000 feet the lesson's done.
   pilot: >-
     Go-around exercise, runway 02, one circuit. Fly a normal approach until
     the go-around call, somewhere below 300 feet. Full power, pitch for the
@@ -109,15 +111,14 @@ todo_steps:
       - "Flaps 20, then 10, then up, as MAVIS calls"
       - "Straight ahead along the runway, no turns"
     meters: [height_to]
-todo_done: "Go-around complete. After your score you're put back on the runway."
+todo_done: "Go-around complete."
 
 closing:
   layman: >-
     That's a go-around. It's the safest thing you can do when a landing isn't
-    working out. After your score I'll put us back on the runway.
+    working out.
   pilot: >-
-    One thousand feet, go-around complete. Repositioning to the runway after
-    the debrief.
+    One thousand feet, go-around complete.
 
 debrief_summary: >-
   go-around (a circuit from runway 02; on final the instructor called go

@@ -59,7 +59,7 @@ export default function TodoCard({ todo }) {
             <div className="mavis-todo__body">
               <div className="mavis-todo__name">
                 {s.title}
-                {s.status === "skipped" && <span className="mavis-todo__skipped"> (ran out of time)</span>}
+                {s.status === "skipped" && <span className="mavis-todo__skipped">{s.note ?? " (ran out of time)"}</span>}
               </div>
               {s.status === "active" && s.meters?.length > 0 && (
                 <div className="mavis-todo__meters">
@@ -74,7 +74,7 @@ export default function TodoCard({ todo }) {
         ))}
       </ol>
       {todo.complete && (
-        <div className="mavis-todo__done">{todo.done_text || "All done. After your score you're put back at the start of the runway."}</div>
+        <div className="mavis-todo__done">{todo.done_text || "All done."}</div>
       )}
     </div>
   );

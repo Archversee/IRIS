@@ -1,4 +1,6 @@
 name: "Flight Familiarization"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Work through the to-do list, then find Paya Lebar and point at it."
 # Airborne lesson: no take-off or landing. Engine + scorer live in
 # core/familiarization.py; main.py switches on this type.
 type: familiarization

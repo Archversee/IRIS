@@ -28,6 +28,7 @@ class MockAdapter:
         vs = (aircraft or {}).get("v_speeds") or {}
         self.vr = float(lesson.get("rotate_kt") or vs.get("vr", 55))   # the lesson's rotate call speed
         self.vy = float(vs.get("vy", 74))
+        self._takeoff_flaps = float(max(lesson.get("takeoff_flaps_deg") or [0]))
         self.rotate_speech_lag_s = 4.0
         self.lat0 = rw["threshold"]["lat"]
         self.lon0 = rw["threshold"]["lon"]
@@ -138,6 +139,8 @@ class MockAdapter:
 
     def release(self):
         self.released = True
+        if not self._airborne:        # the mock student sets the take-off flaps
+            self.flaps = self._takeoff_flaps
         self._t = time.time()
 
     def set_local_time(self, hour: int, minute: int) -> bool:

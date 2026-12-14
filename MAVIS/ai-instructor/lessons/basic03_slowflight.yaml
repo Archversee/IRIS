@@ -1,4 +1,6 @@
 name: "Slow Flight & Stalls"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Fly slowly, then recover from stalls losing as little height as you can."
 # Airborne lesson built on the familiarization engine (core/familiarization.py):
 # same airborne start, up-front demo, to-do list, "look here" card and
 # scorecard. `steps` picks this lesson's exercises; it ends after the last one.

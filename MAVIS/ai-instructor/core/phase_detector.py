@@ -41,8 +41,13 @@ class PhaseDetector:
         self._downwind_phase_cross_min = self._pattern_off_m * float(
             pat.get("downwind_turn_cross_frac", 0.88))
         self.total_circuits = total_circuits
+        # Take-off lesson: flaps required before the take-off roll (None = no rule)
+        self.takeoff_flaps = lesson.get("takeoff_flaps_deg")    # [lowest, highest]
         # Take-off lesson: the lesson ends on the climb-out at this height (AGL)
         self.end_agl = float(lesson.get("end_at_agl_ft") or 0) or None
+        # Take-off is straight ahead only: drifting must never turn it into the
+        # circuit's crosswind / downwind legs (and their turn calls)
+        self.straight_out = lesson.get("segment") == "takeoff"
         # Go-Around lesson: FINAL -> GO_AROUND when descending through
         # go_around_agl (set by the engine: a random call height) or when the
         # trainee goes around first; the lesson ends climbing through ga_end_agl
@@ -72,6 +77,12 @@ class PhaseDetector:
         left = -de * math.cos(h) + dn * math.sin(h) - self.centerline_offset_m
         return Geometry(along, left * self.side, hdg_diff(tel.hdg, self.hdg_rw))
 
+    def flaps_ready(self, tel: Telemetry) -> bool:
+        if self.takeoff_flaps is None:
+            return True
+        lo, hi = self.takeoff_flaps
+        return lo <= round(tel.flaps_deg) <= hi      # whole degrees, as the card shows
+
     def advance(self, to: str) -> str:
         self.phase = to
         return to
@@ -98,13 +109,14 @@ class PhaseDetector:
         else:
             self._still_since = None
 
-        if p == "PRE_TAKEOFF" and tel.on_ground and (tel.ias > 15 or tel.throttle > 0.8):
+        if p == "PRE_TAKEOFF" and tel.on_ground and (tel.ias > 15 or tel.throttle > 0.8) \
+                and self.flaps_ready(tel):
             return self.advance("TAKEOFF_ROLL")
         if p in ("PRE_TAKEOFF", "TAKEOFF_ROLL") and not tel.on_ground and tel.alt_agl > 50:
             return self.advance("CLIMB_OUT")   # also catches 'already airborne' starts
         if p in ("CLIMB_OUT", "CROSSWIND") and self.end_agl and tel.alt_agl >= self.end_agl:
             return self.advance("DEBRIEF")     # take-off lesson: climbed out, done
-        if p == "CLIMB_OUT":
+        if p == "CLIMB_OUT" and not self.straight_out:
             if on_dw_hdg and away and g.cross >= self._downwind_phase_cross_min:
                 return self.advance("DOWNWIND")
             if (tel.alt_agl > min(300.0, self.xwind_agl * 0.9) and turn_sign * g.hdg_off > 30) \

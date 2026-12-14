@@ -414,6 +414,8 @@ class FamiliarizationEngine:
         self.night_done = True                   # no night switch in this lesson
         self.geom = None
         self.skipped: set[str] = set()          # steps that timed out unfinished
+        self.completed: set[str] = set()        # steps actually finished (scorer)
+        self.voided: set[str] = set()           # steps the sim couldn't set up: not scored
         self._last_fire: dict[str, float] = {}
         # demo_tracker() only: the to-do list's heading,
         # and whether MAVIS has done what the step asks
@@ -433,7 +435,10 @@ class FamiliarizationEngine:
         self.briefing_done = True
         self.detector.advance(self.detector.ORDER[1])     # the lesson's first exercise
 
-    def skip_phase(self):
+    def skip_phase(self, void: bool = False):
+        """void: not the trainee's fault (the sim didn't take it) -- left out of the score."""
+        if void:
+            self.voided.add(self.phase)
         order = self.detector.ORDER
         i = order.index(self.phase)
         if i < len(order) - 1:
@@ -456,6 +461,8 @@ class FamiliarizationEngine:
         self.briefing_done = False
         self.held = False
         self.skipped.clear()
+        self.completed.clear()
+        self.voided.clear()
         self.upset_results.clear()
         self.stall_results.clear()
         self.results.clear()
@@ -467,6 +474,8 @@ class FamiliarizationEngine:
         self.detector.advance(phase)
         order = self.detector.ORDER
         self.skipped -= set(order[order.index(phase):])
+        self.completed -= set(order[order.index(phase):])
+        self.voided -= set(order[order.index(phase):])
         for s in order[order.index(phase):]:
             self.upset_results.pop(s, None)
             self.stall_results.pop(s, None)
@@ -1166,6 +1175,7 @@ class FamiliarizationEngine:
         """Done, or out of time (finding the field never times out: it's the
         lesson's goal). A timed-out step moves on but is marked skipped."""
         if self._achieved(tel, dt):
+            self.completed.add(self.phase)
             done = (self.notes.get(self.phase) or {}).get("done")
             if done and self._done_t is None:
                 self._finish("FAM_STEP_DONE", done)
@@ -1684,9 +1694,7 @@ class FamiliarizationEngine:
             steps.append(row)
         return {**({"title": self.todo_title} if self.todo_title else {}),
                 "steps": steps, "complete": self.phase == "DEBRIEF",
-                "done_text": ("You found Paya Lebar. After your score you're put back at "
-                              "the start of the runway." if self.finds_field else
-                              "All done. After your score you're put back at the start of the runway.")}
+                "done_text": "You found Paya Lebar." if self.finds_field else "All done."}
 
     # ---- the up-front demonstration's to-do list ----
     def demo_tracker(self, shown: list[str]) -> "FamiliarizationEngine":
@@ -1745,12 +1753,12 @@ class FamiliarizationEngine:
 
 class FamiliarizationScorer:
     """Practice score for the familiarization flight -- never posted to the
-    leaderboard. Metrics (0-100): exercises (share of the lesson's exercises
-    flown rather than timed out), altitude hold (straight & level), bank control
+    leaderboard. Metrics (0-100): exercises (share of all the lesson's exercises
+    that were finished; timed out, skipped or never reached don't count), altitude hold (straight & level), bank control
     (turns), climb speed, speed hold (speed changes), smoothness -- each only
     when the lesson has an exercise for it. 'Incomplete' until the trainee reaches
-    the airfield. main.py hands over the engine's skipped steps before
-    finalize()."""
+    the airfield. runtime/scoring_flow.py hands over the engine's completed
+    and voided steps before finalize()."""
     WEIGHTS = {"exercises": 25, "altitude": 25, "bank": 20, "climb_speed": 10,
                "speed": 15, "level_off": 20, "smoothness": 20,
                "sequence": 30, "recovery": 25, "heading": 30, "stall": 30}
@@ -1808,8 +1816,8 @@ class FamiliarizationScorer:
     def reset(self) -> None:
         self._acc = {k: [0.0, 0] for k in self.WEIGHTS
                      if k not in ("exercises", "sequence", "recovery", "heading", "stall")}
-        self._seen: set[str] = set()
-        self.skipped: set[str] = set()
+        self.completed: set[str] = set()        # the engine's, handed over before finalize()
+        self.voided: set[str] = set()           # likewise
         self.upsets: dict[str, dict] = {}       # the engine's upset_results, handed over before finalize()
         self.stalls: dict[str, dict] = {}       # the engine's stall_results (height lost), likewise
         self.results: dict[str, dict] = {}      # the engine's results (heading errors), likewise
@@ -1837,8 +1845,6 @@ class FamiliarizationScorer:
             self.reached = True
         if tel.get("on_ground", True):
             return
-        if phase in self.EXERCISES:
-            self._seen.add(phase)
         if phase != self._phase:
             self._phase, self._ref_alt = phase, tel.get("alt_msl", 0.0)
             if phase in self.hold_steps and self.start_alt:
@@ -1887,9 +1893,9 @@ class FamiliarizationScorer:
                  "climb_speed": self.s["speed"], "speed": self.s["speed"],
                  "level_off": self.s["altitude"], "smoothness": self.s["smoothness"]}
         scores = {}
-        attempted = self._seen | (self.skipped & set(self.EXERCISES))
-        scores["exercises"] = (round(100 * len(attempted - self.skipped) / len(attempted))
-                               if attempted else None)
+        wanted = set(self.EXERCISES) - self.voided
+        done = wanted & self.completed
+        scores["exercises"] = round(100 * len(done) / len(wanted)) if wanted else None
         for k, (tot, n) in self._acc.items():
             if k in self.metrics:
                 scores[k] = round(_curve(tot / n, scale[k] * f)) if n else None
@@ -1916,11 +1922,12 @@ class FamiliarizationScorer:
         wsum = sum(self.WEIGHTS[k] for k in flown) or 1
         total = round(sum(v * self.WEIGHTS[k] for k, v in flown.items()) / wsum) if flown else 0
         # an exercise left undone can't come out top-grade: each one caps the
-        # total 10 lower, starting at 85 (a B)
-        n_skipped = len(self.skipped & set(self.EXERCISES))
-        capped = n_skipped > 0 and total > 95 - 10 * n_skipped
+        # total 10 lower, starting at 85 (a B), but never below the share done
+        n_missed = len(wanted - done)
+        cap = max(95 - 10 * n_missed, scores["exercises"] or 0)
+        capped = n_missed > 0 and total > cap
         if capped:
-            total = 95 - 10 * n_skipped
+            total = cap
         return scores, total, capped
 
     def _grade(self, total: int) -> str:

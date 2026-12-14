@@ -50,8 +50,7 @@ def build_session(rt):
             await rt._airborne_start()
             if rt._fam_freezes():
                 await rt._set_frozen(True, gen)     # held through the briefing
-            elif (not is_familiarization(rt.lesson)
-                    and (rt.session.get("policy") or {}).get("coaching") == "turn_by_turn"):
+            elif not is_familiarization(rt.lesson):
                 await rt._set_frozen(True, gen)     # landing: held on final while it's briefed
         if rt.lesson.get("vacuum_failure") and not free:
             await rt._set_vacuum(True)         # Partial Panel: the gauges fail as it starts
@@ -94,10 +93,9 @@ def build_session(rt):
         elif is_familiarization(rt.lesson) and rt._demos_wanted():
             # briefing, the whole lesson flown once as a demo, then hand over
             asyncio.create_task(rt._fam_opening(pol.get("coaching") == "turn_by_turn"))
-        elif pol.get("coaching") == "turn_by_turn":
-            asyncio.create_task(rt._briefing_lines())
         else:
-            rt.engine.start_flying()
+            # the briefing, or just the lesson's name and task; then the lesson starts
+            asyncio.create_task(rt._briefing_lines())
         tel0 = await rt.loop.run_in_executor(None, rt.sim.get_telemetry)
         rt.checkpoints[rt.engine.detector.ORDER[1]] = {
             "tel": tel0.as_dict(), "circuit": rt.engine.circuit,
@@ -282,9 +280,7 @@ def build_session(rt):
         # make the briefing now, while the menu closes and the intro video plays:
         # the first thing MAVIS says then needs no synthesis
         try:
-            # only when start() will say the briefing: otherwise it would just hold up the first real line
-            if not free_flight and ((is_familiarization(rt.lesson) and rt._demos_wanted())
-                                    or policy.get("coaching") == "turn_by_turn"):
+            if not free_flight:
                 rt.prewarm_speech(rt._briefing_texts())
         except Exception as e:                # never let this stop a session starting
             log.info("speech prewarm skipped: %s", e)

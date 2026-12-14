@@ -1,4 +1,6 @@
 name: "Short-Field Landing"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Fly one circuit, touch down on the aiming-point markings and stop within 450 metres."
 # Advanced Flight. Same circuit as Your First Circuit, from runway 02 at Paya Lebar,
 # finishing with a short-field landing. Paya Lebar's runway is 3.8 km, so the
 # lesson treats it as short. The aim point is something the trainee can see
