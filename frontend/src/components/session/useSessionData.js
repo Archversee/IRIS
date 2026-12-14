@@ -28,6 +28,22 @@ function meanGaze(eye, eyeTimeline, rawAoi, start, end) {
   return n ? { x: sx / n, y: sy / n } : null;
 }
 
+// Ground track drawing only: each point becomes the average of its neighbours
+// (SMOOTH_HALF either side, ~1 s each way at 5 Hz), which takes the jitter out
+// of the line. The first and last points stay exact, and it never averages
+// across a reposition (a jump of more than ~200 m between samples).
+const SMOOTH_HALF = 5;
+function smoothTrack(pts) {
+  const jump = (i) => Math.abs(pts[i].lat - pts[i - 1].lat) + Math.abs(pts[i].lon - pts[i - 1].lon) > 0.002;
+  return pts.map((p, i) => {
+    let n = 0;
+    while (n < SMOOTH_HALF && i - n > 0 && i + n < pts.length - 1 && !jump(i - n) && !jump(i + n + 1)) n++;
+    let lat = 0, lon = 0;
+    for (let k = i - n; k <= i + n; k++) { lat += pts[k].lat; lon += pts[k].lon; }
+    return { ...p, lat: lat / (2 * n + 1), lon: lon / (2 * n + 1) };
+  });
+}
+
 // All state, data-fetching and derived computations behind a session
 // viewer (Review and Live pages both use this). `id` may be null/undefined
 // -- fetching just no-ops until a real session id is supplied, which is how
@@ -454,9 +470,9 @@ export function useSessionData({ id, live }) {
   // Ground track in a 100x100 box. The view fits the flown path AND the
   // reference route (if one is shown), so both use the same projection.
   const groundGeo = useMemo(() => {
-    const pts = trackFlight
+    const pts = smoothTrack(trackFlight
       .map((r) => ({ lat: r.latitude, lon: r.longitude, t: elapsed(r.ts) }))
-      .filter((p) => p.lat != null && p.lon != null);
+      .filter((p) => p.lat != null && p.lon != null));
     if (pts.length < 2) return { track: [], project: null };
 
     const extra = route ? [...route.path, ...route.runway] : [];

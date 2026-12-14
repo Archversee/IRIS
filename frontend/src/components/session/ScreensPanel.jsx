@@ -283,8 +283,8 @@ export default function ScreensPanel({
                   <line {...groundRoute.runway} className="ground-route__runway" />
                 </g>
               )}
-              <polyline points={groundFullPath} fill="none" stroke="var(--border-strong)" strokeWidth="1.6" strokeLinejoin="round" />
-              <polyline points={groundFlownPath} fill="none" stroke={C.cyan} strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" />
+              <polyline points={groundFullPath} fill="none" stroke="var(--border-strong)" strokeWidth="1" strokeLinejoin="round" />
+              <polyline points={groundFlownPath} fill="none" stroke={C.cyan} strokeWidth="1.2" strokeLinejoin="round" strokeLinecap="round" />
               {groundCurPoint && (
                 <circle cx={groundCurPoint.x} cy={groundCurPoint.y} r="3" fill="var(--danger)" />
               )}

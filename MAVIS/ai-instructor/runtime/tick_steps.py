@@ -18,8 +18,9 @@ from runtime.checkpoints import GATED, MAX_ATTEMPTS
 
 log = logging.getLogger("main")     # same logger name as before the move: log lines unchanged
 
-# Live ground track size cap (points per attempt, ~1/s). Past TRACK_MAX the
-# older part is thinned 2:1 while the newest TRACK_KEEP_FULL stay full-rate.
+# Live ground track: a point every TRACK_EVERY_S, capped per attempt. Past
+# TRACK_MAX the older part is thinned 2:1 while the newest TRACK_KEEP_FULL stay full-rate.
+TRACK_EVERY_S = 0.25
 TRACK_MAX = 3000
 TRACK_KEEP_FULL = 1000
 
@@ -194,7 +195,7 @@ def append_track(rt, tel, t0, spike, last_track):
     # (the reset back to the start) nothing is tracked
     if rt.demo_ctl.get("no_track"):
         return last_track
-    if not rt.scored["done"] and t0 - last_track > 1.0 and not spike \
+    if not rt.scored["done"] and t0 - last_track >= TRACK_EVERY_S and not spike \
             and abs(tel.lat) > 0.01:
         seg = rt.state["track"][-1]
         d = (abs(tel.lat - seg[-1][0]) + abs(tel.lon - seg[-1][1])) if seg else 1.0

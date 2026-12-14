@@ -223,12 +223,16 @@ export default function MapCanvas({ state }) {
       ctx.setLineDash(cur ? [] : [5, 6]);
       ctx.shadowColor = cur ? GOOD : "transparent";
       ctx.shadowBlur = cur ? 6 : 0;
+      // a curve rather than straight joins: each point bends the line, which
+      // runs from midpoint to midpoint (first and last points are exact)
+      const pts = trk.map((p) => px(...en(p[0], p[1])));
       ctx.beginPath();
-      trk.forEach((p, i) => {
-        const [a, c] = en(p[0], p[1]);
-        const [q, r] = px(a, c);
-        i ? ctx.lineTo(q, r) : ctx.moveTo(q, r);
-      });
+      ctx.moveTo(...pts[0]);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const [q, r] = pts[i], [q2, r2] = pts[i + 1];
+        ctx.quadraticCurveTo(q, r, (q + q2) / 2, (r + r2) / 2);
+      }
+      ctx.lineTo(...pts[pts.length - 1]);
       ctx.stroke();
     });
     ctx.setLineDash([]);
