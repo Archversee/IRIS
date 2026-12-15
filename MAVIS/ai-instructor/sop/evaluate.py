@@ -218,6 +218,7 @@ class _RuleState:
     seen_scope: bool = False
     seen_phase: bool = False                       # one of the rule's phases was flown (conditions aside)
     seen_value: bool = False
+    seen_cond_data: bool = False                   # the condition's metrics were recorded while its phase was flown
     phase_entered_t: float | None = None
     cur: _Excursion | None = None
     excursions: list = field(default_factory=list)
@@ -241,8 +242,14 @@ class RuleEvaluator:
         self.t_first: float | None = None
         self.t_last: float | None = None
         self.phases_flown: list[str] = []            # in order, for "DOWNWIND was never flown" messages
+        self.max_flaps: float | None = None          # most flap seen, for "flaps never extended"
 
     # ---------------------------------------------------------- applicability
+    @staticmethod
+    def _in_phase(r: dict, ph) -> bool:
+        phases = r.get("phases") or []
+        return ph in phases if phases else ph not in NOT_FLYING_PHASES
+
     def _applies(self, r: dict, s: dict) -> bool:
         ph = s.get("phase")
         phases = r.get("phases") or []
@@ -276,11 +283,17 @@ class RuleEvaluator:
         ph = s.get("phase")
         if ph and ph not in self.phases_flown:
             self.phases_flown.append(ph)
+        fl = _val(s, "flaps_deg")
+        if fl is not None and ph not in NOT_FLYING_PHASES:
+            self.max_flaps = fl if self.max_flaps is None else max(self.max_flaps, fl)
         out: list[dict] = []
         for st in self.states:
             k = st.rule.get("kind")
             if not st.seen_phase and ph in (st.rule.get("phases") or []):
                 st.seen_phase = True
+            if not st.seen_cond_data and st.rule.get("conditions") and self._in_phase(st.rule, ph) \
+                    and all(_val(s, c.get("metric")) is not None for c in st.rule["conditions"]):
+                st.seen_cond_data = True
             if k == "band":
                 f = self._band(st, s, dt, t)
             elif k == "limit":
@@ -526,9 +539,36 @@ class RuleEvaluator:
             return f"Its condition ({txt}) never held{(' during ' + nice(phases)) if phases else ''}."
         return "Didn't apply in this flight."
 
+    _OP_WORDS = {">": "above", ">=": "at or above", "<": "below", "<=": "at or below", "==": "at"}
+
+    def _not_tested_label(self, conds: list[dict]) -> str:
+        """Short label for a conditional rule whose condition never held, e.g.
+        'Not tested – flaps never extended' (shown in place of a verdict)."""
+        if conds and all(c.get("metric") == "flaps_deg" for c in conds):
+            if self.max_flaps is not None and self.max_flaps < 1.0:
+                return "Not tested – flaps never extended"
+            words = " and ".join(f"{self._OP_WORDS.get(c.get('op'), c.get('op'))} {float(c.get('value') or 0):g}°"
+                                 for c in conds)
+            return f"Not tested – flaps never {words}"
+        return "Not tested – condition never met"
+
     def _verdict(self, st: _RuleState, k: str, viol: list, metrics: dict) -> tuple[str, str]:
         r = st.rule
         if not st.seen_scope:
+            conds = r.get("conditions") or []
+            phase_ok = st.seen_phase or not (r.get("phases") or [])
+            if conds and phase_ok and self.n_samples and k in ("band", "limit", "event", "capture"):
+                if not st.seen_cond_data:
+                    # the condition couldn't be tested at all: missing data, not "never held"
+                    names = sorted({METRICS.get(c.get("metric"), ("", "", 0, c.get("metric")))[3] for c in conds
+                                    if c.get("metric")})
+                    return "insufficient_data", (f"{' and '.join(names)} wasn't recorded, so it can't be told "
+                                                 f"whether this rule applied.")
+                metrics["not_tested"] = self._not_tested_label(conds)
+                why = self._why_not_applied(st)
+                if metrics["not_tested"].endswith("flaps never extended"):
+                    why = "The flaps were never extended, so " + why[0].lower() + why[1:]
+                return "not_applicable", why
             return "not_applicable", self._why_not_applied(st)
         if not st.seen_value:
             return "insufficient_data", f"{METRICS.get(r.get('metric'), ('', '', 0, r.get('metric')))[3]} wasn't recorded."

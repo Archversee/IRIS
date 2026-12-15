@@ -38,12 +38,38 @@ const TALLY = [
   { key: "pass", label: "met", title: "Met" },
   { key: "instructor", label: "to assess", title: "Left for the instructor to assess" },
 ];
-const groupOf = (v) => (v === "fail" || v === "pass" || v === "instructor" ? v : "other");
+// "Not tested – flaps never extended" etc.: a conditional rule (a flap speed, say) whose
+// condition never held in this flight. MAVIS stores the label in metrics.not_tested;
+// flights checked before that are recognised by their summary.
+function notTestedLabel(r, computed = false) {
+  const v = computed ? r.verdict : r.final_verdict;
+  if (v !== "not_applicable" || (!computed && r.instructor_verdict)) return null;
+  if (r.metrics?.not_tested) return r.metrics.not_tested;
+  if (/condition \(.*\) never held/.test(r.summary || "")) {
+    return /flap angle/i.test(r.summary) ? "Not tested – flap condition never met" : "Not tested – condition never met";
+  }
+  return null;
+}
+// What the flight data said about the rule, in words (before any instructor verdict).
+const computedLabel = (r) => notTestedLabel(r, true) || VERDICT[r.verdict]?.label;
+// rules under To assess that can't be measured at all (radio calls, checklists...)
+const nUnmeasurableOf = (g) => g.instructor.filter((r) => r.final_verdict === "instructor").length;
+// The flight couldn't settle these on its own (no data, or not tested), so they go to
+// "To assess" -- under their own label -- for the instructor to mark Met / Not met.
+// Rules whose phase was never flown still just "didn't apply".
+const groupOf = (r) => {
+  const v = r.final_verdict;
+  if (v === "fail" || v === "pass" || v === "instructor") return v;
+  return v === "insufficient_data" || notTestedLabel(r) ? "instructor" : "other";
+};
 
 export function RuleChecksChip({ evaluation, missing, onClick }) {
   if (missing) return <button className="rc-chip" onClick={onClick}>SOP checks: not run</button>;
   if (!evaluation) return null;
-  const b = evaluation.summary?.by_verdict || {};
+  const b = { ...(evaluation.summary?.by_verdict || {}) };
+  if (evaluation.results) {          // count "no data" / "not tested" rules as to assess, like the panel
+    b.instructor = evaluation.results.filter((r) => groupOf(r) === "instructor").length;
+  }
   if (!evaluation.summary?.total || !(b.pass || b.fail || b.instructor)) {
     return (
       <button className="rc-chip has-warn" onClick={onClick} title="Open to see why">
@@ -91,7 +117,7 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
   const results = evaluation?.results || [];
   const grouped = useMemo(() => {
     const g = { fail: [], instructor: [], pass: [], other: [] };
-    for (const r of results) g[groupOf(r.final_verdict)].push(r);
+    for (const r of results) g[groupOf(r)].push(r);
     // most serious first, then the rule broken most often
     g.fail.sort((a, b) => ((SEVERITY_ORDER[a.severity] ?? 3) - (SEVERITY_ORDER[b.severity] ?? 3))
       || ((b.violations || []).length - (a.violations || []).length));
@@ -165,10 +191,12 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
       {evaluation && results.length > 0 && !(grouped.fail.length || grouped.pass.length) && (
         <div className="rc-why">
           <b>No rule could be marked met or not met from the flight data.</b>{" "}
-          Of {results.length} rules, {grouped.instructor.length} can't be measured from flight data (the instructor
-          judges them below) and the rest didn't apply or had no data, e.g. their phase was never flown in this
-          lesson.{" "}
-          {isInstructor && grouped.instructor.length > 0 && (
+          Of {results.length} rules, {nUnmeasurableOf(grouped)} can't be measured from flight data
+          {grouped.instructor.length > nUnmeasurableOf(grouped) && <> and {grouped.instructor.length - nUnmeasurableOf(grouped)} had
+            no data or weren't tested in this flight (e.g. a flap speed with the flaps never extended)</>}; the
+          instructor judges those under To assess. The rest didn't apply, e.g. their phase was never flown in
+          this lesson.{" "}
+          {isInstructor && nUnmeasurableOf(grouped) > 0 && (
             <>Rules about heights, speeds, bank or descent rate can be made measurable on the{" "}
               <a href="/sop/rules">SOP Rules</a> page (as a band, limit, event or capture rule).</>
           )}
@@ -272,7 +300,8 @@ const MAX_SHOWN = 12;
 function RuleRow({ r, isInstructor, toT, watch, onSaved, onAnalyse }) {
   const [open, setOpen] = useState(false);
   const [showEvery, setShowEvery] = useState(false);
-  const v = VERDICT[r.final_verdict] || VERDICT.not_evaluated;
+  const nt = notTestedLabel(r);
+  const v = nt ? { label: nt, cls: "na" } : VERDICT[r.final_verdict] || VERDICT.not_evaluated;
   const viol = r.violations || [];
 
   const detail = open && (
@@ -293,7 +322,7 @@ function RuleRow({ r, isInstructor, toT, watch, onSaved, onAnalyse }) {
           <span className={"rc-pill " + v.cls}>{v.label}</span>
           <span className="rc-title">{r.title}</span>
           {r.severity && <span className={"rc-sev " + r.severity}>{r.severity}</span>}
-          {r.instructor_verdict && <span className="rc-overruled" title={`Computed: ${VERDICT[r.verdict]?.label}`}>instructor</span>}
+          {r.instructor_verdict && <span className="rc-overruled" title={`Computed: ${computedLabel(r)}`}>instructor</span>}
         </div>
         <div className="rc-sum">
           {r.requirement && <span className="rc-req">{r.requirement}</span>} {r.summary}
@@ -326,7 +355,7 @@ function RuleRow({ r, isInstructor, toT, watch, onSaved, onAnalyse }) {
               : `outside the limit for ${outFor.toFixed(0)} s in total`}</span>}
           </div>
           {r.instructor_verdict && (
-            <div className="rc-muted rc-brk__by">Marked not met by the instructor{r.verdict !== "fail" ? ` (computed: ${VERDICT[r.verdict]?.label})` : ""}</div>
+            <div className="rc-muted rc-brk__by">Marked not met by the instructor{r.verdict !== "fail" ? ` (computed: ${computedLabel(r)})` : ""}</div>
           )}
         </div>
       </div>
@@ -403,7 +432,7 @@ function Judge({ r, onSaved }) {
         </button>
         {overruled && (
           <button type="button" className="rc-linkbtn" disabled={!!saving} onClick={() => save("undo", null)}
-            title={`Go back to the computed result (${VERDICT[r.verdict]?.label})`}>Undo</button>
+            title={`Go back to the computed result (${computedLabel(r)})`}>Undo</button>
         )}
       </div>
       <input placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)}

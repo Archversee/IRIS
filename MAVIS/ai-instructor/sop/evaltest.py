@@ -94,6 +94,14 @@ def part1():
     check("phase-scoped band: names the missing phase", r["summary"].startswith("Climb out was never flown"), r["summary"])
     r = evaluate([lim], series([(0, "FINAL", {"ias": 90, "flaps_deg": 0}), (10, "FINAL", {"ias": 90, "flaps_deg": 0})]))[0]
     check("condition never held is said so", r["verdict"] == "not_applicable" and "condition" in r["summary"], r["summary"])
+    check("flaps never extended -> 'Not tested' label", r["metrics"].get("not_tested") == "Not tested – flaps never extended",
+          r["metrics"])
+    r = evaluate([lim], series([(0, "FINAL", {"ias": 90, "flaps_deg": 10}), (10, "FINAL", {"ias": 90, "flaps_deg": 10})]))[0]
+    check("flaps used but never in range -> says which range", r["verdict"] == "not_applicable"
+          and r["metrics"].get("not_tested") == "Not tested – flaps never at or above 25°", r["metrics"])
+    r = evaluate([lim], series([(0, "FINAL", {"ias": 90}), (10, "FINAL", {"ias": 90})]))[0]
+    check("condition metric never recorded -> insufficient_data, not 'never held'",
+          r["verdict"] == "insufficient_data" and "Flap angle wasn't recorded" in r["summary"], r["summary"])
 
     cap = {"id": 5, "kind": "capture", "title": "Gentle touchdown", "metric": "vs", "capture_at": "touchdown",
            "min_value": -300}
