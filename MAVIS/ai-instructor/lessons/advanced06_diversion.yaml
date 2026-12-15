@@ -1,4 +1,6 @@
 name: "Diversion"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Divert when I tell you to, then work out your way when lost."
 # Airborne lesson built on the familiarization engine (core/familiarization.py):
 # same airborne start, to-do list and scorecard. Two parts:
 #   Diversion (CFI Notebook "Diversions"; ACS PA.VI.C): note the time, turn

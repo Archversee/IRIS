@@ -34,6 +34,7 @@ RAD2DEG = 180.0 / math.pi
 _SIMVARS = [
     ("PLANE LATITUDE", "degrees"),
     ("PLANE LONGITUDE", "degrees"),
+    ("VELOCITY WORLD X", "feet per second"),     # eastward: fills in longitude (LonFill)
     ("PLANE ALTITUDE", "feet"),
     ("PLANE ALT ABOVE GROUND", "feet"),
     ("AIRSPEED INDICATED", "knots"),
@@ -101,8 +102,39 @@ _LOCKED_EVENTS = [
 ]
 
 
+LON_STEP = 1.05e-4      # degrees (~11.6 m): how coarsely MSFS has been seen to report longitude
+
+
+class LonFill:
+    """MSFS reports longitude in LON_STEP jumps (latitude is fine), which drew
+    the ground track as stairs. Between jumps, carry the position on with the
+    eastward speed; a jump marks the point halfway between the two values.
+    The result never strays more than half a step from what the sim says, and
+    finely-reported or relocated positions pass straight through."""
+
+    def __init__(self):
+        self.seen = self.est = self.t = None
+
+    def __call__(self, lon: float, lat: float, east_fps: float, t: float) -> float:
+        dt = 0.0 if self.t is None else t - self.t
+        jump = 0.0 if self.seen is None else abs(lon - self.seen)
+        # first sample, a teleport, a gap, or fine-grained data: take it as is
+        if (self.seen is None or dt > 1.0 or jump > 3 * LON_STEP
+                or 0 < jump < LON_STEP / 2):
+            self.est = lon
+        else:
+            east = east_fps * 0.3048 * dt / (111320.0 * math.cos(math.radians(lat)))
+            # a jump: the value flipped halfway between the two, on average
+            # half a sample ago
+            self.est = (lon + self.seen) / 2 + east / 2 if jump else self.est + east
+            self.est = max(lon - LON_STEP / 2, min(lon + LON_STEP / 2, self.est))
+        self.seen, self.t = lon, t
+        return self.est
+
+
 class MSFSAdapter:
     def __init__(self, host: str = "127.0.0.1", port: int = 500, weather: dict | None = None):
+        self._lon_fill = LonFill()
         self.host, self.port = host, port
         self._sm = None
         self._datadef = None
@@ -171,7 +203,12 @@ class MSFSAdapter:
         import time as _time
         sm = SimConnect()
         try:
-            subscribe_list = [dict(name=n, units=u) for n, u in _SIMVARS]
+            # pysimconnect only reports a value that moved by `epsilon` (default
+            # 0.0001): in degrees that's ~11 m, so the ground track came out as
+            # stairs. Position is reported on any change.
+            subscribe_list = [dict(name=n, units=u, **({"epsilon": 0} if n in
+                                   ("PLANE LATITUDE", "PLANE LONGITUDE") else {}))
+                              for n, u in _SIMVARS]
             dd = sm.subscribe_simdata(subscribe_list, period=PERIOD_VISUAL_FRAME)
             deadline = _time.time() + 10
             while not dd.simdata and _time.time() < deadline:
@@ -261,7 +298,8 @@ class MSFSAdapter:
         self._prev_alt, self._prev_t = alt, now
         return Telemetry(
             lat=g("PLANE LATITUDE"),
-            lon=g("PLANE LONGITUDE"),
+            lon=self._lon_fill(g("PLANE LONGITUDE"), g("PLANE LATITUDE"),
+                               g("VELOCITY WORLD X"), now),
             alt_msl=alt,
             alt_agl=g("PLANE ALT ABOVE GROUND"),
             ias=g("AIRSPEED INDICATED"),

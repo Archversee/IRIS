@@ -39,6 +39,7 @@ class LessonEngine:
         self.elev = float(lesson["airport"]["elevation_ft"])
         self._tel: Telemetry | None = None
         self._ever: set[str] = set()             # phases reached this run
+        self._flaps_ok = False                   # take-off flaps were set on the ground
         # Circuit Variations (core/variations.py): go-around / short / soft field
         self.variation = make_variation(lesson, aircraft)
         self._arm_variation()
@@ -78,6 +79,7 @@ class LessonEngine:
         self.briefing_done = False
         self._announce_start = False
         self._ever.clear()
+        self._flaps_ok = False
         self._last_fire.clear()
         self.monitors.reset_turn_cues()
         self._arm_variation()
@@ -120,11 +122,24 @@ class LessonEngine:
     def tick(self, tel: Telemetry, ctrl: ControlSample) -> list[CoachEvent]:
         g = self.geom = self.detector.geometry(tel)
         self._tel = tel
+        # the roll only starts with the flaps set, so the step stays ticked from
+        # then on, whatever the lever does next
+        if self.detector.phase == "PRE_TAKEOFF":
+            self._flaps_ok = self.detector.flaps_ready(tel)
+        elif self.detector.phase == "TAKEOFF_ROLL":
+            self._flaps_ok = True
         if self.briefing_done:
             self._ever.add(self.detector.phase)
         out: list[CoachEvent] = []
         if not self.briefing_done:
             return out
+        # powering up or rolling without take-off flap: say so
+        if (self.detector.phase == "PRE_TAKEOFF" and tel.on_ground
+                and not self.detector.flaps_ready(tel) and (tel.ias > 10 or tel.throttle > 0.3)):
+            ev = CoachEvent("TAKEOFF_FLAPS", "correction",
+                            {"deg": self.detector.takeoff_flaps[1]}, cooldown_s=8)
+            if self._cooled(ev):
+                out.append(ev)
         new_phase = self.detector.tick(tel, g)
         starting = not new_phase and self._announce_start
         if starting:
@@ -201,10 +216,18 @@ class LessonEngine:
         phase = self.detector.phase
         cur = next((i for i, st in enumerate(self.todo_steps) if phase in st.get("phases", [])),
                    len(self.todo_steps) if phase == "DEBRIEF" else -1)
+        # a step that only waits for the flaps gives way to the next once they're set
+        if (0 <= cur < len(self.todo_steps) - 1 and self.todo_steps[cur].get("until") == "takeoff_flaps"
+                and self._tel is not None and self.detector.flaps_ready(self._tel)):
+            cur += 1
         steps = []
         for i, st in enumerate(self.todo_steps):
             row = {"id": f"step{i}", "title": st.get("title", ""),
                    "status": "done" if i < cur else ("active" if i == cur else "todo")}
+            # airborne without ever setting them: don't show it as done
+            if st.get("until") == "takeoff_flaps" and i < cur and not self._flaps_ok:
+                row["status"] = "skipped"
+                row["note"] = ""                 # not timed: no "ran out of time"
             if i == cur:
                 row["lines"] = list(st.get("todo") or [])
                 row["meters"] = standard_all(self._meter(k) for k in st.get("meters") or [])
@@ -234,6 +257,11 @@ class LessonEngine:
             lim = max(10.0, air / 3) if tel.on_ground else air
             now = "on the line" if abs(g.cross) < 10 else f"{abs(g.cross):.0f} m {side}"
             return {"label": "Centreline", "now": now, "target": "middle", "ok": abs(g.cross) < lim}
+        if kind == "takeoff_flaps":
+            hi = self.detector.takeoff_flaps[1]
+            # said and shown as the one number; lo..hi still passes
+            return {"label": "Flaps", "now": f"{tel.flaps_deg:.0f}°", "target": f"{hi:.0f}°",
+                    "ok": self.detector.flaps_ready(tel)}
         if kind == "height_to":
             tgt = self.end_agl or 1000.0
             return {"label": "Height", "now": f"{agl:,.0f} ft", "target": f"{tgt:,.0f} ft",

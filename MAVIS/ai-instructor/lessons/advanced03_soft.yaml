@@ -1,4 +1,6 @@
 name: "Soft-Field Technique"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Flaps 10. Fly one circuit with a soft-field take-off and landing, keeping the weight off the nose wheel."
 # Advanced Flight. Same circuit as Your First Circuit, from runway 02 at Paya Lebar,
 # with a soft-field take-off and a soft-field landing. The runway is concrete
 # and MSFS can't make it soft, so this scores the TECHNIQUE (core/variations.py

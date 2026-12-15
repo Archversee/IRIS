@@ -1,4 +1,6 @@
 name: "Your First Circuit"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Fly one circuit, from take-off to a full stop."
 airport:
   icao: WSAP
   name: Paya Lebar Air Base

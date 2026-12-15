@@ -1,4 +1,6 @@
 name: "Take-off"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Set flaps 10, take off and climb straight ahead to 1,000 feet."
 # The first piece of a circuit on its own: line up, full power, rotate, climb
 # out straight ahead. Runs on the circuit engine (core/lesson_engine.py,
 # phase_detector.py) with `segment: takeoff` -- the lesson ends on the climb-out
@@ -43,7 +45,11 @@ no_speed_target: [CLIMB_OUT, CROSSWIND]
 # MAVIS calls "lift off" at this speed -- and says it in every mode
 # (Trainee/Pilot otherwise leave out most spoken callouts).
 rotate_kt: 60
-always_say: [ROTATE_NOW, ROTATE_LATE]
+always_say: [ROTATE_NOW, ROTATE_LATE, TAKEOFF_FLAPS]
+
+# Flaps must be here before the take-off roll counts: the lesson stays on
+# "Set flaps", and MAVIS says so, until they are.
+takeoff_flaps_deg: [8, 10]    # lowest and highest accepted
 
 # This lesson's own wording for callouts that otherwise quote a speed.
 say:
@@ -60,6 +66,12 @@ say:
 
 # To-do list in the pilot view: one row per stage, with live readouts.
 todo_steps:
+  - phases: [PRE_TAKEOFF]
+    title: Set flaps to 10°
+    until: takeoff_flaps       # ticked off once the flaps are set
+    todo:
+      - "Set flaps to 10° before you take off"
+    meters: [takeoff_flaps]
   - phases: [PRE_TAKEOFF, TAKEOFF_ROLL]
     title: Take-off roll
     todo:
@@ -73,7 +85,7 @@ todo_steps:
       - "Wings level, straight ahead"
       - "Keep climbing to 1,000 ft"
     meters: [height_to]
-todo_done: "Take-off done. After your score you're put back on the runway."
+todo_done: "Take-off done."
 
 # Once scored (in the air at end_at_agl_ft): back on the runway centreline
 # this far past the threshold, stopped, ready to go again.
@@ -82,12 +94,13 @@ end_reposition:
 
 briefing:
   layman: >-
-    Take-off. We're lined up on the runway at Paya Lebar. Push the throttle
+    Take-off. We're lined up on the runway at Paya Lebar. First set the
+    flaps to 10 degrees, the first notch. Then push the throttle
     all the way forward and keep the nose straight with your feet; it likes
     to swing left, so a little right pedal. When I tell you, gently lift the
     nose, then climb straight ahead to about a thousand feet.
   pilot: >-
-    Take-off, runway 02. Full power, centreline with rudder, rotate on my
+    Take-off, runway 02. Flaps 10, full power, centreline with rudder, rotate on my
     call, climb out on the runway heading to one thousand feet AGL.
 
 # No teaching points: the climb-out call above says it all (and nothing may
@@ -95,11 +108,9 @@ briefing:
 
 closing:
   layman: >-
-    And that's a take-off, flown by you. I'll put us back on the runway after
-    your score.
+    And that's a take-off, flown by you.
   pilot: >-
-    One thousand feet, take-off complete. Repositioning to the runway after the
-    debrief.
+    One thousand feet, take-off complete.
 
 debrief_summary: >-
   take-off (full power, keeping straight on the runway, lifting off when the

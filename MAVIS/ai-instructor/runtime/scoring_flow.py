@@ -185,8 +185,9 @@ def build_scoring_flow(rt):
         pol = rt.session.get("policy") or policy_for(rt.session.get("mode", "visitor"))
         if pol.get("auto_practice_summary"):
             practice = True
-        if hasattr(rt.scorer, "skipped"):         # familiarization: timed-out steps cost points
-            rt.scorer.skipped = set(getattr(rt.engine, "skipped", ()))
+        if hasattr(rt.scorer, "completed"):       # familiarization: unfinished steps cost points
+            rt.scorer.completed = set(getattr(rt.engine, "completed", ()))
+            rt.scorer.voided = set(getattr(rt.engine, "voided", ()))
         if hasattr(rt.scorer, "upsets"):          # unusual attitudes: how each recovery went
             rt.scorer.upsets = dict(getattr(rt.engine, "upset_results", {}))
         if hasattr(rt.scorer, "stalls"):          # stalls: height lost in each recovery

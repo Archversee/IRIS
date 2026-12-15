@@ -42,7 +42,7 @@ input:
 
 coach:
   #ollama_url: http://localhost:11434   # Ollama on this machine or WSL port-forward
-  ollama_url: http://192.168.0.102:11434 # Ollama on another PC (unreachable from this one)
+  ollama_url: http://192.168.0.104:11434 # Ollama on another PC (unreachable from this one)
   model: qwen2.5:7b-instruct
   timeout_s: 1.0           # fall back to template phrase beyond this
   min_speak_interval_s: 3  # gentleness vs latency: nudges wait at most this long
@@ -59,7 +59,7 @@ voice:
   # Splitting the work: MSFS + the LLM need the GPU most; Kokoro is small (82M) and
   # still several times faster than real time on the CPU, and MAVIS now plays each
   # sentence as soon as it's made. Set cuda if the log's "Kokoro on cpu, warm-up" is slow.
-  tts_device: cpu          # auto | cuda | cpu
+  tts_device: auto          # auto | cuda | cpu
   tts_cpu_threads: 4       # 0 = torch default (all cores; leaves none for Whisper/the sim)
   output: tablet           # tablet (voice plays in the browser) | sim_pc (PC speakers)
   kokoro_voice: af_heart   # female MAVIS voice (Kokoro)
@@ -67,10 +67,10 @@ voice:
   rate: 175                # pyttsx3 words/min
   sapi_voice: zira|female  # pyttsx3 fallback: prefer female Windows voice
   # --- STT / speaker enrolment (local; tablet mic) ---
-  stt_model: large-v3-turbo      # faster-whisper: base.en | small.en (fast, English) | medium.en | large-v3-turbo | large-v3
+  stt_model: large-v3 # faster-whisper: base.en | small.en (fast, English) | medium.en | large-v3-turbo | large-v3
                            # small.en ~0.2 s on the GPU, ~1-2 s on the CPU; medium ~10 s on the CPU
                            # large-v3-turbo: best choice on the GPU, needs faster-whisper 1.1+ (README §4.3.2)
-  stt_device: cuda         # auto | cuda | cpu (falls back to cpu if the GPU fails)
+  stt_device: auto         # auto | cuda | cpu (falls back to cpu if the GPU fails)
   stt_compute: auto        # auto | float16 | int8 | float32  (auto: float16 GPU, int8 CPU)
   stt_cpu_threads: 4       # when on the CPU (0 = all cores)
   stt_initial_prompt: >-
@@ -110,7 +110,7 @@ database:
 # SOP upload -> rules (sop/, docs/sop-rules.md). All local: Ollama + Tesseract.
 sop:
   #ollama_url: http://localhost:11434   # Ollama on this machine or WSL port-forward
-  ollama_url: http://192.168.0.102:11434 # CHANGE to LLM running the alptop
+  ollama_url: http://192.168.0.104:11434 # CHANGE to LLM running the alptop
   model: qwen3.6:27b
   llm_timeout_s: 300       # per section; a 14B model on a 5090 takes ~20-60 s
   num_ctx: 8192            # context window for parsing (Ollama default 2048 is too small)
@@ -129,7 +129,7 @@ sop:
 # Post-flight AI debrief in IRIS (Review -> Debrief, and a note per broken rule). IRIS reads
 # this block on every call (no restart). Written by itself when a flight ends / Review is opened.
 debrief:
-  ollama_url: http://192.168.0.102:11434   # same Ollama as sop: above
+  ollama_url: http://192.168.0.104:11434   # same Ollama as sop: above
   model: qwen3.6:27b       # a 14B model (e.g. qwen3:14b) writes a note several times faster
   think: false             # true = reason first: better notes, but minutes each on a 27B model
   timeout_s: 300           # give up if the model sends nothing for this long (incl. loading it)

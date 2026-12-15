@@ -1,4 +1,6 @@
 name: "Landing"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Fly the approach and land, rolling out to a stop."
 # The last piece of a circuit on its own: starts in the air, lined up on a
 # 1.5 nm final for runway 02, then final approach, flare, touchdown and rollout
 # to a stop. Runs on the circuit engine (core/lesson_engine.py,

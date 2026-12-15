@@ -1,4 +1,6 @@
 name: "Partial Panel Flying"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Fly on partial panel: turn coordinator, altimeter and magnetic compass."
 # Airborne lesson built on the familiarization engine (core/familiarization.py):
 # same airborne start, to-do list and scorecard. Older dial-gauge C172: a vacuum
 # pump failure takes out the attitude and heading indicators together, leaving

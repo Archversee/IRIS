@@ -62,8 +62,17 @@ def build_flight_flow(rt):
             await asyncio.sleep(0.2)
         return True
 
+    def _turn_by_turn() -> bool:
+        return (rt.session.get("policy") or {}).get("coaching") == "turn_by_turn"
+
+    def _intro_line() -> str:
+        """Which lesson this is and the task, for the modes without a briefing."""
+        return f"{rt.lesson.get('name', '')}. {rt.lesson.get('task_line', '')}".strip()
+
     def _briefing_texts() -> list[str]:
         """What the briefing will say, in order (also made ahead by rt.prewarm_speech)."""
+        if not _turn_by_turn():
+            return [_intro_line()]
         own = _lesson_text(rt.lesson.get("briefing"))
         if is_familiarization(rt.lesson):
             alt = (rt.lesson.get("airborne_start") or {}).get("alt_msl_ft", 0)
@@ -71,7 +80,8 @@ def build_flight_flow(rt):
         if rt.session.get("reference_recording"):
             out = [phrases.render("BRIEFING_1_REF", {})]
         else:
-            out = [own or phrases.render("BRIEFING_1", {})]
+            # no briefing of its own (Your First Circuit): name the lesson first
+            out = [own] if own else [f"{rt.lesson.get('name', '')}.", phrases.render("BRIEFING_1", {})]
         if not rt.lesson.get("segment"):        # whole-circuit wording; Take-off/Landing have their own
             out.append(phrases.render("BRIEFING_2", {}))
         return [t for t in out if t]
@@ -323,7 +333,7 @@ def build_flight_flow(rt):
                 return
             if not placed:
                 log.warning("unusual attitude: the sim didn't take %s -- skipping it", phase)
-                eng.skip_phase()                 # not the trainee's fault: no score either way
+                eng.skip_phase(void=True)        # not the trainee's fault: no score either way
             elif gen == rt.run_gen["n"]:
                 # still frozen: it only moves once they've been told it's theirs
                 await rt.coach.say(phrases.render("FAM_UPSET_HANDOVER", {}), phase=phase)
@@ -409,7 +419,7 @@ def build_flight_flow(rt):
             await asyncio.sleep(0.2)
 
     async def _fam_opening(briefing: bool):
-        """Start of an airborne lesson: the briefing (turn-by-turn modes), the
+        """Start of an airborne lesson: the briefing (other modes: name and task), the
         whole lesson flown once as a demonstration, then the hand-over, so the
         trainee then flies every step in one go."""
         gen = rt.run_gen["n"]
@@ -420,6 +430,8 @@ def build_flight_flow(rt):
             if briefing:
                 alt = (rt.lesson.get("airborne_start") or {}).get("alt_msl_ft", 0)
                 await rt.coach.say(_lesson_text(rt.lesson.get("briefing")).replace("{alt}", f"{alt:,}"))
+            else:
+                await rt.coach.say(_intro_line())
             if gen != rt.run_gen["n"]:
                 return
             await _fam_demo_all(gen)

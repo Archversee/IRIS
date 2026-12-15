@@ -1,4 +1,6 @@
 name: "Night Circuit"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Fly one circuit at night, from take-off to a full stop."
 # Same circuit as Your First Circuit, flown after dark. The geometry, phases, targets and
 # scoring are identical so the phase detector, mock aircraft and map are shared;
 # what changes is the clock and the teaching points spoken on each leg.
@@ -59,7 +61,7 @@ night_event:
 # Spoken in place of the standard opening briefing line. Picked by jargon.
 briefing:
   layman: >-
-    Tonight we fly the same rectangle as before, but in the dark. Your lights are
+    Night circuit. Tonight we fly the same rectangle as before, but in the dark. Your lights are
     on, the runway is lit, and I'll point out what looks different as we go.
   pilot: >-
     Night circuit, same pattern. Nav, beacon and strobes on, landing light for

@@ -233,8 +233,10 @@ def main():
 
     # Subscribe once to all variables
     subscribe_list = [
-        dict(name=simvar, units=unit) for simvar, unit in
-        [SIMVARS[f] for f in SIMVARS]
+        # epsilon 0 for position: the default 0.0001 degrees is ~11 m
+        dict(name=simvar, units=unit,
+             **({"epsilon": 0} if simvar in ("PLANE LATITUDE", "PLANE LONGITUDE") else {}))
+        for simvar, unit in [SIMVARS[f] for f in SIMVARS]
     ]
     datadef = sc.subscribe_simdata(subscribe_list, period=PERIOD_VISUAL_FRAME)
 

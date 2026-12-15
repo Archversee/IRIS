@@ -1,4 +1,6 @@
 name: "Steep Turns"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Turn each way at 30 degrees of bank, then at 45 degrees, holding the bank steady."
 # Airborne lesson built on the familiarization engine (core/familiarization.py):
 # same airborne start, up-front demo, to-do list, "look here" card and
 # scorecard. `steps` picks this lesson's exercises; it ends after the last one.

@@ -1,4 +1,6 @@
 name: "Map Reading & Pilotage"
+# Trainee / Pilot / Exam hear just the name and this; Visitor gets the briefing.
+task_line: "Fly from checkpoint to checkpoint, note the time over each, then find Paya Lebar."
 # Airborne lesson built on the familiarization engine (core/familiarization.py):
 # same airborne start, to-do list and scorecard. Pilotage: fly from landmark to
 # landmark, matching the map to what's outside and noting the time over each

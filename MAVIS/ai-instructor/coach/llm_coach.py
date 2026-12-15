@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 # Spoken verbatim, never sent to the LLM (timing-critical or rehearsed lines)
 VERBATIM = frozenset({
     "BRIEFING", "BRIEFING_1", "BRIEFING_2", "NIGHT_ANNOUNCE", "NIGHT_AFTER", "LESSON_NOTE",
-    "ROTATE_NOW", "ROTATE_LATE",
+    "ROTATE_NOW", "ROTATE_LATE", "TAKEOFF_FLAPS",
     "TURN_CROSSWIND", "TURN_DOWNWIND", "TURN_BASE", "TURN_FINAL", "ROLL_OUT_LEG",
     "PRE_TURN", "PRE_TURN_ALT",
     "ABEAM_FLAPS",
