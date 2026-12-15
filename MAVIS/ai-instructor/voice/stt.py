@@ -5,14 +5,29 @@ small.en int8 on the CPU ~1-2 s; medium on the CPU ~10 s. The ".en" models are
 English-only: faster and more accurate for English than the multilingual ones."""
 from __future__ import annotations
 import logging
+import os
+import sys
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 
 from voice.audio_util import TARGET_SR
 
 log = logging.getLogger(__name__)
+
+
+def _add_cuda_dlls() -> None:
+    """Windows: let ctranslate2 find the CUDA DLLs that the nvidia-cublas-cu12 /
+    nvidia-cudnn-cu12 packages install (they aren't on PATH by themselves)."""
+    if sys.platform != "win32":
+        return
+    base = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
+    for d in (str(p) for p in base.glob("*/bin")):
+        if d not in os.environ.get("PATH", "").split(os.pathsep):
+            os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+            os.add_dll_directory(d)
 
 
 class WhisperSTT:
@@ -33,6 +48,7 @@ class WhisperSTT:
         if self._err:
             return False
         try:
+            _add_cuda_dlls()
             from faster_whisper import WhisperModel
             device = self.device
             compute = self.compute_type
