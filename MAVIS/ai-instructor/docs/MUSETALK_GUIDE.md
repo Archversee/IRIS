@@ -2,7 +2,8 @@
 
 This is the working guide for the avatar lip-sync in MAVIS. It covers what is installed on
 this PC, how a sentence becomes a video, what to copy to use MuseTalk in another project,
-and what it cannot do. For the step-by-step install with troubleshooting see
+and what it cannot do. **Using MuseTalk in a different project with no MAVIS? Go straight
+to [section 11](#11-standalone-setup-for-any-other-project-no-mavis-needed).** For the step-by-step install with troubleshooting see
 [LIPSYNC_SETUP.md](LIPSYNC_SETUP.md); this guide adds the architecture, the tuning
 done since, and the reuse checklist.
 
@@ -283,3 +284,237 @@ process, `musetalk_live.py` needs changing so the avatar's frames, masks and lat
 | Face looks darker during speech | Old server code (no tone matching), or `--no-tone-match` set |
 | Idle shows between sentences / glow flashes | Old frontend build; hard-refresh the tablet page |
 | Sim stutters when MAVIS talks | MuseTalk shares the GPU; try `live: false` to confirm |
+
+---
+
+## 11. Standalone setup for any other project (no MAVIS needed)
+
+This section stands on its own. You need nothing from MAVIS except **three small scripts**
+to copy (11.2). Result: a local lip-sync server that turns *(a WAV of speech)* into
+*(a silent MP4 of your avatar saying it)*, which your app plays next to the audio.
+
+### 11.1 What you need first
+
+- Windows with an **NVIDIA GPU**, driver **570 or newer** (the commands use CUDA 12.8).
+- **Python 3.12** (`py -3.12 --version` must work) and **Git**.
+- About **11 GB** free disk space (MuseTalk plus its models).
+- An **avatar video** (11.4) and a **text-to-speech** engine that can write WAV files.
+
+### 11.2 The three scripts to copy
+
+Copy these from the MAVIS repo (`MAVIS/ai-instructor/tools/`) into a folder in your project,
+for example `C:\myproject\musetalk-tools\`:
+
+| File | What it does |
+|---|---|
+| `musetalk_setup.py` | Installs the `xtcocotools` stand-in and downloads the models |
+| `musetalk_batch.py` | Prepares your avatar once (`--prepare-only`). Also holds the compatibility fixes MuseTalk needs on Python 3.12 / PyTorch 2.11 |
+| `musetalk_live.py` | The server: loads the models once, then renders one WAV to one MP4 per request |
+
+Do not rewrite these from MuseTalk's own examples: stock MuseTalk does not run on this
+Python/PyTorch combination without the fixes inside them.
+
+### 11.3 Install MuseTalk (PowerShell)
+
+Put MuseTalk **outside** your project, in its own folder with its own Python environment.
+Its packages clash with most other Python projects.
+
+```powershell
+$MT  = "$env:USERPROFILE\lipsync\MuseTalk"
+$PY  = "$MT\.venv\Scripts\python.exe"
+$TLS = "C:\myproject\musetalk-tools"          # where you put the three scripts
+
+# 1. MuseTalk, pinned to the tested commit
+git clone https://github.com/TMElyralab/MuseTalk.git $MT
+git -C $MT checkout 2536eaf
+
+# 2. its own Python 3.12 environment
+py -3.12 -m venv "$MT\.venv"
+& $PY -m pip install --upgrade pip
+
+# 3. PyTorch with CUDA 12.8
+& $PY -m pip install torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+& $PY -I -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"   # must print True
+
+# 4. MuseTalk's libraries (a hand-picked list: its requirements.txt does NOT install on Python 3.12)
+& $PY -m pip install diffusers==0.30.2 accelerate==0.28.0 transformers==4.39.2 huggingface_hub==0.36.2 `
+    librosa soundfile opencv-python einops omegaconf ffmpeg-python moviepy "imageio[ffmpeg]" `
+    mmengine==0.10.7 mmcv-lite==2.1.0 json_tricks munkres scipy matplotlib pycocotools pyyaml
+& $PY -m pip install mmpose==1.1.0 mmdet==3.2.0 --no-deps      # --no-deps: no C++ compiler needed
+
+# 5. the small xtcocotools stand-in that mmpose needs to import
+& $PY -I "$TLS\musetalk_setup.py" shim
+
+# 6. download the models (about 4 GB, from Hugging Face; skips files already there)
+& $PY -I "$TLS\musetalk_setup.py" models --musetalk $MT
+```
+
+After step 6, `$MT\models\` holds `musetalkV15`, `sd-vae`, `whisper`, `dwpose`,
+`face-parse-bisent` and `taesd`.
+
+### 11.4 Choose and prepare your avatar
+
+**The avatar video** (`avatar.mp4`):
+- One person, **facing the camera**, head fairly steady, mouth **mostly closed**.
+- Even, unchanging lighting and a plain background.
+- At least **8 seconds** long; larger than about 512 px on the short side.
+- Only the **first 8 seconds** are used (`--source-seconds`). They are played forward and then
+  backward as a 16 s loop, so make those 8 s look natural when reversed.
+
+**Prepare it once** (about a minute; the face detector downloads its weights on first use):
+
+```powershell
+& $PY -I "$TLS\musetalk_batch.py" --musetalk $MT --source "C:\myproject\avatar.mp4" `
+      --avatar-id myavatar --prepare-only
+```
+
+This stores the avatar in `$MT\results\v15\avatars\myavatar\` (frames, face boxes, masks and
+latents). Use a different `--avatar-id` for each avatar. If you change the video later, run it
+again with `--redo-avatar`.
+
+### 11.5 Run the server
+
+```powershell
+& $PY -I "$TLS\musetalk_live.py" --musetalk $MT --avatar-id myavatar --port 8790
+```
+
+It prints `MuseTalk live: serving on http://127.0.0.1:8790` after the models load
+(allow 1 minute the first time). It listens on **127.0.0.1 only**.
+
+**Test it without writing any code:**
+
+```powershell
+# make a test WAV from any video's sound, then render it and print the timing
+& $PY -I "$TLS\musetalk_setup.py" testwav --source "C:\myproject\avatar.mp4" --out "$env:TEMP\test.wav"
+& $PY -I "$TLS\musetalk_live.py" --musetalk $MT --avatar-id myavatar --bench "$env:TEMP\test.wav"
+```
+
+It writes `test.live.mp4` next to the WAV and prints `... s per second of speech`. About 0.3
+is normal on an RTX 4080-class GPU. Open the MP4 and check the lips move.
+
+### 11.6 Call it from your app
+
+Two endpoints, JSON over HTTP:
+
+```
+GET  /health  ->  {"ok": true, "avatar": "myavatar", "fps": 25, "size": [502, 676]}   (once models are loaded)
+POST /render  {"wav": "C:/abs/path/in.wav", "out": "C:/abs/path/out.mp4"}
+              ->  {"ok": true, "secs": 1.23, "frames": 100, "prof": {...}}              (blocks until done)
+```
+
+- Use **absolute paths**; the server and your app share the same disk.
+- `/render` is **blocking** and the server does **one render at a time**. Send sentences in order and let the next render while the previous one plays.
+- Errors come back as HTTP 500 with `{"ok": false, "error": "..."}`.
+
+Python:
+
+```python
+import json, urllib.request
+
+def wait_ready(port=8790):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1.5) as r:
+            return bool(json.loads(r.read()).get("ok"))
+    except OSError:
+        return False
+
+def render(wav, out, port=8790):
+    body = json.dumps({"wav": str(wav), "out": str(out)}).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/render", data=body,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read())["ok"]
+```
+
+Node / browser-side server code (`fetch`):
+
+```js
+const r = await fetch("http://127.0.0.1:8790/render", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ wav: "C:/work/s1.wav", out: "C:/work/s1.mp4" }),
+});
+const { ok } = await r.json();
+```
+
+**Start the server from your app** (optional): launch the command in 11.5 as a child process
+with no window, poll `/health` every second (up to about 4 minutes the first time), and stop it
+when your app exits. If something already answers on the port, use that instead of starting a
+second server.
+
+### 11.7 Play the result
+
+The MP4 has **no sound**. Play it muted next to your own audio, and keep it locked to the
+audio clock. A minimal browser version:
+
+```html
+<audio id="voice"></audio>
+<video id="face" muted playsinline></video>
+<script>
+  function sayWithFace(audioUrl, videoUrl) {
+    const a = document.getElementById("voice"), v = document.getElementById("face");
+    a.src = audioUrl;  v.src = videoUrl;  v.currentTime = 0;
+    a.play();  v.play();
+    const follow = () => {
+      if (a.paused || a.ended) { v.pause(); return; }
+      const off = a.currentTime - v.currentTime;
+      if (Math.abs(off) > 0.25) v.currentTime = a.currentTime;               // too far apart: jump
+      else v.playbackRate = Math.min(1.1, Math.max(0.9, 1 + off * 0.5));     // close: nudge the speed
+      requestAnimationFrame(follow);
+    };
+    requestAnimationFrame(follow);
+  }
+</script>
+```
+
+Things that make it look good (all learned the hard way):
+- Put the avatar's **idle loop underneath** and the lip-sync clip on top. Show the clip only once it is actually **playing**.
+- **Do not drop back to idle between sentences.** Hold the last frame for about 1 s, then fade.
+- Use **two** clip `<video>` elements in turn and let the new one **dissolve in over about 200 ms**: each clip starts at the avatar's first frame, so the pose jumps slightly at each sentence start.
+- Have a **fallback** (a generic talking loop, or the idle loop) for sentences with no clip.
+
+### 11.8 Audio input
+
+Any normal speech WAV works (tested with 16 kHz mono and with 24 kHz Kokoro output). Write
+**one WAV per sentence**; very long clips take proportionally longer to render.
+
+### 11.9 Settings you may want to change
+
+| Flag (`musetalk_live.py`) | Default | Effect |
+|---|---|---|
+| `--decoder` | `taesd` | `taesd` = fast, softer detail. `sd` = MuseTalk's own, about 3x slower, sharper |
+| `--scale` | `0.5` | Output size as a fraction of the avatar video's. Raise for sharper video, costs speed |
+| `--crf` | `23` | MP4 quality (lower is better and larger) |
+| `--batch-size` | `16` | Frames per GPU pass |
+| `--fps` | `25` | Must match the prepared avatar |
+| `--no-tone-match` | off | Turns off the skin colour-matching (see 6) |
+
+### 11.10 What to expect (limits in short)
+
+- About **0.3 s of rendering per 1 s of speech** (RTX 4080, TAESD, half-size). A sentence over about **12 s of speech (30-35 words)** takes longer than a 4 s wait; decide what your app does when a render is slow.
+- **One render at a time**, and it shares the GPU with whatever else you run (games, sims, other models).
+- **First start takes about 1 minute**; plan a fallback until `/health` answers.
+- Only the **lower face** is repainted; eyes, hair and head motion are your loop video.
+- Tone of the generated skin is corrected to within about 3% on the avatar it was tested on; check yours.
+- Tested with **English speech** only.
+
+### 11.11 Setup checklist
+
+1. [ ] NVIDIA driver 570+, Python 3.12, Git, 11 GB free
+2. [ ] Three scripts copied (`musetalk_setup.py`, `musetalk_batch.py`, `musetalk_live.py`)
+3. [ ] MuseTalk cloned at `2536eaf`, own `.venv`, PyTorch prints `True`
+4. [ ] Libraries, `mmpose`/`mmdet` with `--no-deps`, `xtcocotools` stand-in installed
+5. [ ] Models downloaded (`models\` has six folders)
+6. [ ] Avatar prepared (`results\v15\avatars\<id>\latents.pt` exists)
+7. [ ] `--bench` produces an MP4 where the lips move
+8. [ ] Server answers `/health`; your app can `POST /render`
+9. [ ] Your player keeps the MP4 locked to the audio and has a fallback
+
+### 11.12 Common problems
+
+| Symptom | Fix |
+|---|---|
+| `torch.cuda.is_available()` is `False` | Update the NVIDIA driver to 570+; reinstall torch with the `cu128` index URL |
+| `No prepared avatar at ...` when starting the server | Run the 11.4 preparation with the **same** `--avatar-id` |
+| Lips off from the voice | Player is not following the audio clock (11.7), or the MP4 was played from the wrong start |
+| Face tint differs from the loop video | Server running old code, or `--no-tone-match` set; restart the server |
+| A code or model change has no effect | An old server is still running on that port; stop it and start again |
