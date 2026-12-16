@@ -7,9 +7,14 @@ import { useFace } from "../voice/faceSync.js";
 // (voice/faceSync.js, set by useInstructorVoice), a talking loop plays over
 // the idle loop instead -- TALK_VIDEO, muted: the sound is the voice's own
 // audio -- and fades back to the idle loop when MAVIS stops talking.
-// A sentence MAVIS sent with a pre-made lip-sync clip (MAVIS voice/lipsync.py,
-// config avatar_lipsync.enabled) shows that clip instead, kept on the audio's
-// position so the lips stay on the words however late either started.
+// A sentence MAVIS sent with a lip-sync clip (MuseTalk, MAVIS voice/lipsync.py)
+// shows that clip instead, kept on the audio's position so the lips stay on the
+// words however late either started. Between sentences the last frame is held
+// (HOLD_MS) rather than dropping to the idle loop, and a new clip only replaces
+// the old one once it is actually playing: no idle flashes in between. A new clip
+// fades in over what was showing (CSS .is-front), so the small jump in the avatar's
+// pose from one sentence to the next (each clip starts at the loop's first frame)
+// reads as a quick dissolve, not a pop.
 // Falls back to a plain placeholder if no avatar video is configured on
 // disk, rather than showing a browser's broken-video icon.
 const TALK_VIDEO = "/media/avatar/intro.mp4";
@@ -28,41 +33,65 @@ function idleTimeAt(t) {
   return (i < n ? i : 2 * n - 1 - i) / CLIP_FPS;
 }
 
+const HOLD_MS = 1200;          // after the last sentence: stay "talking" this long, so a gap between sentences never shows idle
+
 export default function AvatarBox({ speaking }) {
   const videoRef = useRef(null);
   const talkRef = useRef(null);
-  const faceRef = useRef(null);
+  const clipRefs = [useRef(null), useRef(null)];   // two clip players, used in turn: the old clip stays up until the new one plays
+  const frontRef = useRef(0);
+  const holdTimer = useRef(0);
   const [broken, setBroken] = useState(false);
-  const [lipsync, setLipsync] = useState(false);   // a lip-sync clip is on screen
+  const [hold, setHold] = useState(false);          // the face layers are up (a sentence is playing, or just was)
+  const [shown, setShown] = useState(null);         // what the layers show: "talk" loop, a lip-sync "clip", or nothing yet
+  const [front, setFront] = useState(0);
+  const holdRef = useRef(false);
+  const shownRef = useRef(null);
   const face = useFace();
   const clip = face?.video || null;
-  const talking = !!face && !clip;                  // talking loop, no clip for this sentence
+
+  const show = (k) => { shownRef.current = k; setShown(k); };
 
   useEffect(() => {
     videoRef.current?.play().catch(() => {}); // autoplay can be blocked until a user gesture
+    return () => clearTimeout(holdTimer.current);
   }, []);
 
+  // speech on: layers up at once. Speech off: wait HOLD_MS (the next sentence may be
+  // about to start), then fade out to the idle loop, on the same pose the clip ended on.
+  useEffect(() => {
+    if (face) {
+      clearTimeout(holdTimer.current);
+      if (!holdRef.current) { holdRef.current = true; show(null); setHold(true); }
+      return;
+    }
+    clearTimeout(holdTimer.current);
+    holdTimer.current = setTimeout(() => {
+      const idle = videoRef.current;
+      const v = clipRefs[frontRef.current].current;
+      if (shownRef.current === "clip" && idle && v) idle.currentTime = idleTimeAt(v.currentTime);
+      holdRef.current = false;
+      setHold(false);
+    }, HOLD_MS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [face]);
+
   // the talking loop: carries on from where it was, so sentences don't all start alike
+  const talkOn = hold && shown === "talk";
   useEffect(() => {
     const t = talkRef.current;
     if (!t) return;
-    if (talking) t.play().catch(() => {});
+    if (talkOn) t.play().catch(() => {});
     else t.pause();
-  }, [talking]);
+  }, [talkOn]);
 
   // a sentence's own lip-sync clip
   useEffect(() => {
-    const v = faceRef.current;
+    if (!face) { clipRefs[frontRef.current].current?.pause(); return; }   // hold the last frame
+    if (!clip) { clipRefs[frontRef.current].current?.pause(); show("talk"); return; }
+    const next = 1 - frontRef.current;
+    const v = clipRefs[next].current;
     if (!v) return;
-    if (!clip) {
-      const idle = videoRef.current;
-      if (lipsyncShown(v) && idle) {
-        idle.currentTime = idleTimeAt(v.currentTime);   // same pose under the clip as it fades out
-      }
-      setLipsync(false);
-      v.pause();
-      return;
-    }
     const a = face.audio;
     let raf = 0;
     v.src = clip;
@@ -70,28 +99,33 @@ export default function AvatarBox({ speaking }) {
     v.playbackRate = 1;
     const follow = () => {
       raf = requestAnimationFrame(follow);
-      if (v.readyState < 2) return;                    // not loaded yet: idle loop stays on
+      if (v.readyState < 2) return;                    // not loaded yet: what was showing stays
       if (a.paused || a.ended) { if (!v.paused) v.pause(); return; }
       const off = a.currentTime - v.currentTime;
       if (Math.abs(off) > SEEK_IF_OFF_S || v.ended) v.currentTime = Math.min(a.currentTime, v.duration || a.currentTime);
       else v.playbackRate = Math.min(1.1, Math.max(0.9, 1 + off * NUDGE_RATE));
       if (v.paused && !v.ended) v.play().catch(() => {});
     };
-    const shown = () => setLipsync(true);
-    const failed = () => setLipsync(false);           // no clip after all: just the idle loop
-    v.addEventListener("playing", shown);
+    const shownNow = () => {                           // the new clip is on screen: swap, old one goes underneath
+      clipRefs[frontRef.current].current?.pause();
+      frontRef.current = next;
+      setFront(next);
+      show("clip");
+    };
+    const failed = () => { if (!shownRef.current || shownRef.current === "clip") show("talk"); };   // no clip after all: talking loop
+    v.addEventListener("playing", shownNow, { once: true });
     v.addEventListener("error", failed);
     raf = requestAnimationFrame(follow);
     return () => {
       cancelAnimationFrame(raf);
-      v.removeEventListener("playing", shown);
+      v.removeEventListener("playing", shownNow);
       v.removeEventListener("error", failed);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clip, face?.seq]);
 
   return (
-    <div className={"mavis-avatar" + (speaking ? " is-speaking" : "")}>
+    <div className={"mavis-avatar" + (speaking || hold ? " is-speaking" : "")}>   {/* glow held through the gaps between sentences too */}
       {broken ? (
         <div className="mavis-avatar__placeholder">MAVIS</div>
       ) : (
@@ -104,31 +138,31 @@ export default function AvatarBox({ speaking }) {
             playsInline
             onError={() => setBroken(true)}
           />
-          <video
-            ref={talkRef}
-            className={"mavis-avatar__face" + (talking ? " is-on" : "")}
-            src={mediaUrl(TALK_VIDEO)}
-            loop
-            muted
-            playsInline
-            preload="auto"
-            aria-hidden="true"
-          />
-          <video
-            ref={faceRef}
-            className={"mavis-avatar__face" + (lipsync && clip ? " is-on" : "")}
-            muted
-            playsInline
-            preload="auto"
-            aria-hidden="true"
-          />
+          <div className={"mavis-avatar__faces" + (hold ? " is-on" : "")}>
+            <video
+              ref={talkRef}
+              className={"mavis-avatar__face" + (talkOn ? " is-on" : "")}
+              src={mediaUrl(TALK_VIDEO)}
+              loop
+              muted
+              playsInline
+              preload="auto"
+              aria-hidden="true"
+            />
+            {[0, 1].map((i) => (
+              <video
+                key={i}
+                ref={clipRefs[i]}
+                className={"mavis-avatar__face" + (shown === "clip" ? (i === front ? " is-on is-front" : " is-on") : "")}
+                muted
+                playsInline
+                preload="auto"
+                aria-hidden="true"
+              />
+            ))}
+          </div>
         </>
       )}
     </div>
   );
-}
-
-// a lip-sync clip had been playing in this element
-function lipsyncShown(v) {
-  return !!v.getAttribute("src") && v.readyState >= 2 && v.currentTime > 0;
 }

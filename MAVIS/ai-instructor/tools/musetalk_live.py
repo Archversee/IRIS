@@ -44,6 +44,8 @@ ap.add_argument("--scale", type=float, default=0.5, help="output size, as a frac
 ap.add_argument("--crf", type=int, default=23)
 ap.add_argument("--decoder", choices=("taesd", "sd"), default="taesd",
                 help="taesd: the tiny decoder (models/taesd), several times faster; sd: MuseTalk's own VAE")
+ap.add_argument("--no-tone-match", dest="tone_match", action="store_false",
+                help="don't colour-match the generated lower face to the real skin (see _blend)")
 ap.add_argument("--bench", help="render this WAV once, print the timing, exit")
 ap.add_argument("--bench-out", help="where --bench writes its MP4 (default: next to the WAV)")
 cli = ap.parse_args()
@@ -167,14 +169,46 @@ del frames, masks
 _worker = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="musetalk")
 
 
-def _blend(i: int, face: np.ndarray) -> np.ndarray:
+TONE_SMOOTH = 0.7           # how much of the last frame's tone map carries over (no flicker from frame to frame)
+TONE_LIMITS = (0.8, 1.25)   # the correction never goes beyond this gain, whatever the frame shows
+TONE_DOWN = 4               # the tone map is worked out at 1/4 size
+TONE_SIGMA = 7.0            # ... and blurred this much (in those 1/4 pixels): the mouth opening hardly counts
+
+
+def _tone_map(real: np.ndarray, gen: np.ndarray, alpha: np.ndarray, prev):
+    """A smooth, per-pixel colour gain that makes the generated skin match the real
+    skin around it: blur(real * mask) / blur(generated * mask)."""
+    h, w = alpha.shape[:2]
+    sw, sh = max(w // TONE_DOWN, 4), max(h // TONE_DOWN, 4)
+    wt = cv2.resize(alpha[..., 0] ** 2, (sw, sh), interpolation=cv2.INTER_AREA)[..., None]
+    r = cv2.resize(real, (sw, sh), interpolation=cv2.INTER_AREA).astype(np.float32) * wt
+    g = cv2.resize(gen, (sw, sh), interpolation=cv2.INTER_AREA).astype(np.float32) * wt
+    blur = lambda x: cv2.GaussianBlur(x, (0, 0), TONE_SIGMA)  # noqa: E731
+    gain = (blur(r) + 1e-3) / (blur(g) + 1e-3)
+    gain = np.clip(gain, *TONE_LIMITS)
+    if prev is not None:
+        gain = cv2.resize(prev, (sw, sh), interpolation=cv2.INTER_LINEAR) * TONE_SMOOTH + gain * (1.0 - TONE_SMOOTH)
+    return gain
+
+
+def _blend(i: int, face: np.ndarray, tone: dict) -> np.ndarray:
     """Frame i of the avatar, at the output size, with the generated mouth area
-    pasted in through its soft mask."""
+    pasted in through its soft mask.
+
+    The generated lower face comes out darker and a little more saturated than the
+    real skin around it (the model + the tiny decoder), so it would flash darker
+    whenever a sentence plays. `tone` carries a smooth colour-gain map, measured
+    each frame where the mask is solid and smoothed over the frames; it is applied
+    to the generated face before it is pasted."""
     small, (fx1, fy1, fx2, fy2), (bx0, by0, bx1, by1), alpha = prepared[i]
     out = small.copy()
     pasted = small.copy()
     pasted[fy1:fy2, fx1:fx2] = cv2.resize(face, (fx2 - fx1, fy2 - fy1), interpolation=cv2.INTER_AREA)
     b = (slice(by0, by1), slice(bx0, bx1))
+    if cli.tone_match and alpha.size and alpha.max() > 0.5:
+        gain = tone["map"] = _tone_map(small[b], pasted[b], alpha, tone.get("map"))
+        full = cv2.resize(gain, (bx1 - bx0, by1 - by0), interpolation=cv2.INTER_LINEAR)
+        pasted[b] = np.clip(pasted[b].astype(np.float32) * full, 0, 255).astype(np.uint8)
     out[b] = (pasted[b] * alpha + small[b] * (1.0 - alpha)).astype(np.uint8)
     return out
 
@@ -193,10 +227,12 @@ def _render(wav: str, out: str) -> dict:
         tmp = f"{out}.part.mp4"
         enc = subprocess.Popen(
             [FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{OUT_W}x{OUT_H}",
-             "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", str(cli.crf),
+             "-r", str(FPS), "-i", "-", "-vf", "scale=flags=accurate_rnd+full_chroma_int+bicubic",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", str(cli.crf),
              "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp],
             stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         n = 0
+        tone: dict = {}                        # this sentence's running colour correction (see _blend)
         prof = {"audio": time.time() - t0, "gpu": 0.0, "blend": 0.0, "write": 0.0}
         try:
             bs = cli.batch_size
@@ -215,7 +251,7 @@ def _render(wav: str, out: str) -> dict:
                 prof["gpu"] += time.time() - tg
                 for face in faces:
                     tb = time.time()
-                    img = _blend(n % N, face.astype(np.uint8))
+                    img = _blend(n % N, face.astype(np.uint8), tone)
                     tw = time.time()
                     enc.stdin.write(img.tobytes())
                     prof["blend"] += tw - tb
