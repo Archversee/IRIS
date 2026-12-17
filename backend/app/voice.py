@@ -164,12 +164,16 @@ async def save_log(session_id: UUID, entries: list[dict]) -> None:
         return
     async with db.acquire() as conn:
         await conn.executemany(
+            # MAVIS says a repeated sentence (a warning given again) from the same audio file: a new
+            # clip with a URL already copied for this flight points at that copy straight away (the
+            # copy is made only once, for the first clip that used the URL -- see fetch())
             "insert into voice_clips (session_id, seq, gen, line_t, text, url, dur_s, start_t, heard, heard_t, status, "
-            "cut_t, cut_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) "
+            "cut_t, cut_by, file) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, "
+            "(select v.file from voice_clips v where v.session_id=$1 and v.url=$6 and v.file is not null limit 1)) "
             "on conflict (session_id, seq) do update set gen=excluded.gen, line_t=excluded.line_t, text=excluded.text, "
             "url=excluded.url, dur_s=excluded.dur_s, start_t=excluded.start_t, heard=excluded.heard, "
             "heard_t=excluded.heard_t, status=excluded.status, cut_t=excluded.cut_t, cut_by=excluded.cut_by, "
-            "updated_at=now()", rows)
+            "file=coalesce(voice_clips.file, excluded.file), updated_at=now()", rows)
 
 
 def mavis_http_base(ws_url: str) -> str:
@@ -230,10 +234,17 @@ def clip_view(r: dict) -> dict:
 
 async def clips_for(conn, session_id) -> list[dict]:
     try:
-        rows = await conn.fetch("select * from voice_clips where session_id=$1 order by seq", session_id)
+        rows = [dict(r) for r in await conn.fetch("select * from voice_clips where session_id=$1 order by seq",
+                                                  session_id)]
     except Exception:          # table not created yet
         return []
-    return [clip_view(dict(r)) for r in rows]
+    # a repeated sentence saved before save_log() filled in the copy (or whose copy came after it):
+    # the same URL's audio is the same file
+    copies = {r["url"]: r["file"] for r in rows if r["url"] and r["file"]}
+    for r in rows:
+        if not r["file"] and r["url"] in copies:
+            r["file"] = copies[r["url"]]
+    return [clip_view(r) for r in rows]
 
 
 @router.get("/sessions/{session_id}/voice")

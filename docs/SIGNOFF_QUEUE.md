@@ -124,7 +124,7 @@ For a callout item, the checklist shows:
 
 - What MAVIS said (`coaching_events.message`) and the time.
 - What happened next: reaction time, whether the value moved the right way within 15 s (both from `progress.callout_responses`), and whether the rule broke anyway (from the rule check). Which control moved is a small addition to `callout_responses`.
-- The video plays from 10 s before to 10 s after, so the instructor hears it in context.
+- The video jumps to 5 s before it, with buttons to play from 5 s or 10 s before, so the instructor hears it in context.
 
 ### 5.4 Signing off, then the next flight
 
@@ -331,6 +331,7 @@ What the code does, including the choices made while building it:
 - **Callouts:** MAVIS's spoken correction lines with a code (`who = 'instructor'`, not `info`), as the Progress page counts them. *Late* = a breach of what the callout was about started within 15 s after it (any breach when that can't be told). *Burst* = 3 or more within 30 s. The 2 random picks are seeded by the session, so they're the same every time the checklist is made.
 - **Answers:** a rule to assess sets the rule's verdict (as Met / Not met / Didn't apply in the SOP panel); a callout answer is also written to `callout_ratings` (the latest wins); a debrief answer is the debrief's own rating. Every answer is kept in `review_actions` with how long the item was open.
 - **Sign-off:** from the queue, refused (409) while any item is unanswered; the button says how many are left. **Enter** signs off once everything is answered.
+- **Jumping to an item:** picking one moves the video and timeline to 5 s before it; its **▶ Play from 5 s / 10 s before** buttons play from either.
 - **Keys:** J / K, 1–6, Space, Enter, on the Review page and in the popped-out dock window alike. Mouse clicks on checklist buttons don't take the keyboard focus, so the keys keep working after a click.
 - **The queue page** shows "Checklist: 3 of 15 answered" for flights whose checklist exists, and uses its real size for the time estimate.
 - **Self-test:** `python -m app.signoff_selftest` (from `backend/`).

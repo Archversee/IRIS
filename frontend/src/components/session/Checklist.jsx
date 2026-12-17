@@ -24,7 +24,9 @@ const CALLOUT_WHY = {
   ignored: "no response", late: "the rule broke anyway", burst: "3+ callouts within 30 s", cut: "cut off by another line",
   random: "picked at random", few: "",
 };
-const CLIP_BEFORE_S = 10;     // a moment is shown from 10 s before it
+// picking an item moves the video to 5 s before it; its Play buttons start 5 or 10 s before
+const JUMP_BEFORE_S = 5;
+const PLAY_FROM_S = [5, 10];
 // clicking a checklist button mustn't take the keyboard focus, so J / K / 1-6 / Space / Enter
 // keep working after a mouse click (Tab + Enter on a button still works as usual)
 const keepFocus = (e) => e.preventDefault();
@@ -85,7 +87,7 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
     setReason(null);
     shownAt.current = Date.now();
     if (it.t != null && flightStartMs) {
-      const at = Math.max(0, toT(it.t) - CLIP_BEFORE_S);
+      const at = Math.max(0, toT(it.t) - JUMP_BEFORE_S);
       if (play) playFrom(at); else seekTo(at);
     }
     listRef.current?.querySelector(`[data-item="${it.id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -182,9 +184,13 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
                 <Detail it={it} toT={toT} />
                 <div className="cl-tools">
                   {it.t != null && (
-                    <button type="button" onMouseDown={keepFocus} className="rc-linkbtn" onClick={() => playFrom(Math.max(0, toT(it.t) - CLIP_BEFORE_S))}>
-                      ▶ Play from {CLIP_BEFORE_S} s before
-                    </button>
+                    <span className="cl-play">
+                      ▶ Play from
+                      {PLAY_FROM_S.map((s) => (
+                        <button type="button" key={s} onMouseDown={keepFocus} className="rc-linkbtn"
+                          onClick={() => playFrom(Math.max(0, toT(it.t) - s))}>{s} s before</button>
+                      ))}
+                    </span>
                   )}
                   {it.kind === "breach" && it.rule_result_id != null && (
                     <button type="button" onMouseDown={keepFocus} className="rc-linkbtn"
