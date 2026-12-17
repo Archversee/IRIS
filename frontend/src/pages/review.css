@@ -1288,11 +1288,14 @@
 .rev-queue__nav { padding: 2px 8px; }
 
 /* ---- Sign-off checklist (components/session/Checklist.jsx), queue mode only ---- */
-/* three panes in the docked column: the checklist gets the most room */
-.rev-dock.rev-dock--queue { grid-template-rows: minmax(0, 1.4fr) minmax(0, 0.7fr) minmax(0, 1fr); }
+/* its own pane, the third in the docked column, under the SOP rule checks */
+.rev-dock.rev-dock--queue { grid-template-rows: minmax(0, 0.8fr) minmax(0, 1.1fr) minmax(0, 1.1fr); }
 @media (orientation: landscape) and (min-width: 900px) {
-  .rev-dock.rev-dock--popout.rev-dock--queue { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr); grid-template-rows: minmax(0, 1fr); }
+  .rev-dock.rev-dock--popout.rev-dock--queue {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr); grid-template-rows: minmax(0, 1fr);
+  }
 }
+@media (max-height: 560px) { .rev-dock.rev-dock--popout.rev-dock--queue { grid-template-rows: none; } }
 .cl-count { font-size: var(--fs-sm); color: var(--rev-amber); font-weight: 600; }
 .cl-count.is-done { color: var(--rev-green); }
 .cl-keys { font-size: var(--fs-xs); margin-bottom: 8px; }

@@ -46,7 +46,9 @@ function titleOf(it) {
   return c.title || c.text || "";
 }
 
-export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, onTogglePlay, onLeft, onRulesChanged }) {
+// popoutWin: Review's dock popped out to its own window (DockPopout.jsx): the keys work there too.
+export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, onTogglePlay, onLeft, onRulesChanged,
+  popoutWin = null }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
   const [cur, setCur] = useState(0);
@@ -128,34 +130,38 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
         if (v) { e.preventDefault(); answer(item, v); }
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [items, cur, item, select, answer, onTogglePlay, incident]);
+    // the checklist can be on this page or in the popped-out dock window: listen in both
+    const wins = [window, popoutWin].filter((w, k, all) => w && !w.closed && all.indexOf(w) === k);
+    wins.forEach((w) => w.addEventListener("keydown", onKey));
+    return () => wins.forEach((w) => { try { w.removeEventListener("keydown", onKey); } catch { /* closed */ } });
+  }, [items, cur, item, select, answer, onTogglePlay, incident, popoutWin]);
 
-  if (err && !data) return <div className="rc-pane cl"><div className="rc-head"><h2>Checklist</h2></div><div className="rc-err">{err}</div></div>;
-  if (!data) return <div className="rc-pane cl"><div className="rc-head"><h2>Checklist</h2></div><div className="rc-muted">Loading…</div></div>;
+  // its own pane in Review's docked column, under the SOP rule checks; the title stays put while it scrolls
+  const head = (count) => (
+    <div className="rc-head"><h2>Checklist</h2><span className="spacer" />{count}</div>
+  );
+  if (err && !data) return <section className="rc-pane cl">{head()}<div className="rc-err">{err}</div></section>;
+  if (!data) return <section className="rc-pane cl">{head()}<div className="rc-muted">Loading…</div></section>;
   if (!data.evaluation_id) {
     return (
-      <div className="rc-pane cl">
-        <div className="rc-head"><h2>Checklist</h2></div>
+      <section className="rc-pane cl">
+        {head()}
         <div className="rc-muted">The checklist is made once the flight has been checked against its rules.</div>
-      </div>
+      </section>
     );
   }
 
   return (
-    <div className="rc-pane cl" role="region" aria-label="Sign-off checklist">
+    <section className="rc-pane cl" aria-label="Sign-off checklist">
       {incident && (
         <IncidentView resultId={incident.resultId} index={incident.index} onClose={() => setIncident(null)}
           onWatch={(epoch) => playFrom(Math.max(0, toT(epoch)))} />
       )}
-      <div className="rc-head">
-        <h2>Checklist</h2>
-        <span className="spacer" />
+      {head(
         <span className={"cl-count" + (data.left ? "" : " is-done")}>
           {data.left ? `${data.answered} of ${data.total} answered` : `All ${data.total} answered ✓`}
-        </span>
-      </div>
+        </span>,
+      )}
       <div className="rc-muted cl-keys">J / K next / previous · 1–6 answer · Space play / pause · Enter sign off</div>
       {err && <div className="rc-err">{err}</div>}
       {items.length === 0 && <div className="rc-muted">Nothing needs an answer in this flight.</div>}
@@ -212,7 +218,7 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
           </li>
         ))}
       </ol>
-    </div>
+    </section>
   );
 }
 

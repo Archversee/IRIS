@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client.js";
 import { useSessionData } from "../components/session/useSessionData.js";
@@ -104,6 +104,17 @@ export default function Review() {
   }, [id]);
   useEffect(() => { loadRules(); }, [loadRules]);
 
+  // Opened from the queue: the checklist, in its own pane at the bottom of the docked column.
+  // Made once (not on every playback frame), so it isn't redrawn while the video plays.
+  const togglePlayRef = useRef(null);
+  togglePlayRef.current = timeline.onTogglePlay;
+  const togglePlay = useCallback(() => togglePlayRef.current?.(), []);
+  const checklist = useMemo(() => (inQueue ? (
+    <Checklist sessionId={id} flightStartMs={timeline.flightStartMs} seekTo={timeline.seekTo}
+      playFrom={timeline.playFrom} onTogglePlay={togglePlay} popoutWin={popout}
+      onLeft={setChecklistLeft} onRulesChanged={loadRules} />
+  ) : null), [inQueue, id, timeline.flightStartMs, timeline.seekTo, timeline.playFrom, togglePlay, popout, loadRules]);
+
   if (err) return <div className="rev-error">Couldn't load this session.<br />{err}</div>;
   if (!summary || !flightLoaded)
     return <div className="rev-loading"><LoadingBar label="Loading session…" progress={loadProgress} /></div>;
@@ -124,13 +135,6 @@ export default function Review() {
   popTitleRef.current = popTitle;
   const dockSlots = (
     <>
-      {inQueue && (
-        <div id="rev-dock-checklist" className={"rev-dock__slot" + (flash === "checklist" ? " is-flash" : "")}>
-          <Checklist sessionId={id} flightStartMs={timeline.flightStartMs} seekTo={timeline.seekTo}
-            playFrom={timeline.playFrom} onTogglePlay={timeline.onTogglePlay}
-            onLeft={setChecklistLeft} onRulesChanged={loadRules} />
-        </div>
-      )}
       <div id="rev-dock-debrief" className={"rev-dock__slot" + (flash === "debrief" ? " is-flash" : "")}>
         {/* the Pop out / Pop back button sits on the Debrief pane, so it's clear what moves */}
         <DebriefPanel sessionId={id} popped={!!popout} onPop={onPop} onPutBack={putBack} />
@@ -140,6 +144,11 @@ export default function Review() {
           seekTo={timeline.seekTo} playFrom={timeline.playFrom} flightStartMs={timeline.flightStartMs}
           queueOpenedAt={inQueue ? queue.openedAt : null} checklistLeft={inQueue ? checklistLeft : null} />
       </div>
+      {inQueue && (
+        <div id="rev-dock-checklist" className={"rev-dock__slot" + (flash === "checklist" ? " is-flash" : "")}>
+          {checklist}
+        </div>
+      )}
     </>
   );
 
@@ -167,7 +176,8 @@ export default function Review() {
           )}
           {curriculum && <span className="rev-curriculum" title="Curriculum"><small>Curriculum</small> {curriculum}</span>}
           {inQueue && checklistLeft != null && (
-            <button type="button" className={"rc-chip" + (checklistLeft ? " has-warn" : "")} onClick={() => showDock("checklist")}
+            <button type="button" className={"rc-chip" + (checklistLeft ? " has-warn" : "")} style={{ whiteSpace: "nowrap" }}
+              onClick={() => showDock("checklist")}
               title="Sign-off checklist: the moments that need your answer">
               Checklist {checklistLeft ? `${checklistLeft} left` : "✓"}
             </button>
@@ -209,7 +219,7 @@ export default function Review() {
         </PopoutPortal>
       ) : (
         <aside className={"rev-dock" + (inQueue ? " rev-dock--queue" : "")} ref={dockRef}
-          aria-label={inQueue ? "Checklist, debrief and SOP rule checks" : "Debrief and SOP rule checks"}>
+          aria-label={inQueue ? "Debrief, SOP rule checks and checklist" : "Debrief and SOP rule checks"}>
           <div className="rev-dock__resizer" role="separator" aria-orientation="vertical"
             title="Drag to resize · double-click to reset"
             onPointerDown={startDockDrag} onDoubleClick={() => setDockFrac(null)} />
