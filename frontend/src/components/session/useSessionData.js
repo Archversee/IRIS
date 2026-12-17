@@ -14,6 +14,7 @@ const SLOW_VIEW_MS = 125;
 const RECORDING_WAIT_MS = 120000;
 // longest the playback clock waits for a buffering video before carrying on without it
 const BUFFER_WAIT_MS = 3000;
+const HOLD_FOR_VIDEO_MAX_SPEED = 2;   // the clock waits for a buffering video only up to this speed
 
 // Mean gaze point (1920x1080 space of that screen) over one glance, using
 // samples whose raw area is `rawAoi` ("OTW" or "Instruments"), or null.
@@ -693,7 +694,9 @@ export function useSessionData({ id, live }) {
     const step = (now) => {
       const dt = Math.max(0, now - last);
       last = now;
-      if (videoBuffering()) {
+      // (only up to 2x: faster, the videos follow as best they can and the clock doesn't wait
+      // for them -- waiting made 4x / 8x crawl, the videos stalling again at every catch-up)
+      if (speed <= HOLD_FOR_VIDEO_MAX_SPEED && videoBuffering()) {
         stalledSince ??= now;
       } else {
         stalledSince = null;

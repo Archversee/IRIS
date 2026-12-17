@@ -51,7 +51,8 @@ function titleOf(it) {
 // popoutWin: Review's dock popped out to its own window (DockPopout.jsx): the keys work there too.
 // onItems: the items, every time they change (the guided replay and its strip use them).
 // focusId: the guided replay reached this item: make it the current one (the video's already there).
-// replaying: the guided replay is driving the video: moving on after an answer doesn't move it.
+// replaying: stopping at items is driving the video (playing, or paused for this answer):
+// moving on to the next item after an answer doesn't move it.
 export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, onTogglePlay, onLeft, onRulesChanged,
   popoutWin = null, onItems, focusId = null, replaying = false }) {
   const [data, setData] = useState(null);

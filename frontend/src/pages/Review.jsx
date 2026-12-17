@@ -55,7 +55,7 @@ export default function Review() {
     [timeline.flightStartMs]);
   const seen = useSeenTracker({ id, enabled: inQueue, curT: timeline.curT, playing: timeline.playing,
     speed: timeline.speed, flightStartMs: timeline.flightStartMs, totalT: timeline.totalT });
-  const replay = useGuidedReplay({ items, timeline, toT, onFocus: setFocusId });
+  const replay = useGuidedReplay({ items, timeline, toT, onFocus: setFocusId, enabled: inQueue });
   // SOP rule checks, the AI debrief and the incidents sit in a column docked
   // beside the videos -- always on screen, nothing to open. The title-bar
   // chips still summarise them; clicking one points at its section.
@@ -127,9 +127,9 @@ export default function Review() {
   const checklist = useMemo(() => (inQueue ? (
     <Checklist sessionId={id} flightStartMs={timeline.flightStartMs} seekTo={timeline.seekTo}
       playFrom={timeline.playFrom} onTogglePlay={togglePlay} popoutWin={popout}
-      onLeft={setChecklistLeft} onRulesChanged={loadRules} onItems={setItems} focusId={focusId} replaying={replay.on} />
+      onLeft={setChecklistLeft} onRulesChanged={loadRules} onItems={setItems} focusId={focusId} replaying={replay.stopAt && (timeline.playing || replay.status?.kind === "waiting")} />
   ) : null), [inQueue, id, timeline.flightStartMs, timeline.seekTo, timeline.playFrom, togglePlay, popout, loadRules, focusId,
-    replay.on]);
+    replay.stopAt, timeline.playing, replay.status?.kind]);
 
   if (err) return <div className="rev-error">Couldn't load this session.<br />{err}</div>;
   if (!summary || !flightLoaded)

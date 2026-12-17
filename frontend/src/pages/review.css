@@ -1388,3 +1388,5 @@
 .rs-key--seen { background: color-mix(in srgb, var(--rev-cyan) 40%, transparent); }
 .rs-share { color: var(--rev-cyan); font-weight: 600; white-space: nowrap; }
 .rc-seen { margin: 6px 0 2px; }
+.rs-stop { display: inline-flex; align-items: center; gap: 5px; color: var(--rev-text); cursor: pointer; user-select: none; }
+.rs-stop input { margin: 0; }
