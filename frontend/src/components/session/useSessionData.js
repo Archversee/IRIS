@@ -15,6 +15,7 @@ const RECORDING_WAIT_MS = 120000;
 // longest the playback clock waits for a buffering video before carrying on without it
 const BUFFER_WAIT_MS = 3000;
 const HOLD_FOR_VIDEO_MAX_SPEED = 2;   // the clock waits for a buffering video only up to this speed
+const VIDEO_BEHIND_HOLD_S = 1;        // faster: it waits while a video's picture is more than this far behind
 
 // Mean gaze point (1920x1080 space of that screen) over one glance, using
 // samples whose raw area is `rawAoi` ("OTW" or "Instruments"), or null.
@@ -77,6 +78,7 @@ export function useSessionData({ id, live }) {
   const [playing, setPlaying] = useState(false);
   const [scrubbing, setScrubbing] = useState(false);
   const [speed, setSpeed] = useState(1);
+  const videoOffsets = useRef([0, 0]);
   const [filters, setFilters] = useState({ altitude: true, airspeed: true, vspeed: false, workload: true,
     events: true });   // events: the shaded event boxes on the chart
   // eye-based workload index (Review only)
@@ -691,12 +693,21 @@ export function useSessionData({ id, live }) {
     // live capture streams have no currentSrc.
     const videoBuffering = () => !live && [instrumentVideoRef, otwVideoRef].some(({ current: v }) =>
       v && v.currentSrc && !v.paused && !v.ended && !v.error && v.readyState < 3);
+    // Faster than 2x the videos play at the speed by themselves; a heavy recording can't always
+    // decode that fast, so the picture falls behind. Hold the clock while one is more than
+    // VIDEO_BEHIND_HOLD_S behind: what the timeline (and the sign-off replay's slow-down) says is
+    // what's on screen, instead of the picture catching up seconds later.
+    const videoBehind = () => !live && [[instrumentVideoRef, 0], [otwVideoRef, 1]].some(([{ current: v }, k]) => {
+      if (!v || !v.currentSrc || v.paused || v.ended || v.error || Number.isNaN(v.duration)) return false;
+      const want = virtualT.current + videoOffsets.current[k];
+      return want > 0 && want < v.duration && want - v.currentTime > VIDEO_BEHIND_HOLD_S;
+    });
     const step = (now) => {
       const dt = Math.max(0, now - last);
       last = now;
-      // (only up to 2x: faster, the videos follow as best they can and the clock doesn't wait
-      // for them -- waiting made 4x / 8x crawl, the videos stalling again at every catch-up)
-      if (speed <= HOLD_FOR_VIDEO_MAX_SPEED && videoBuffering()) {
+      // up to 2x: wait while a video buffers. Faster, waiting for every buffering moment made 4x / 8x
+      // crawl (each catch-up seek stalled the video again): wait only while one is clearly behind
+      if (speed <= HOLD_FOR_VIDEO_MAX_SPEED ? videoBuffering() : videoBehind()) {
         stalledSince ??= now;
       } else {
         stalledSince = null;
@@ -713,6 +724,7 @@ export function useSessionData({ id, live }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, speed, flight.length, totalT]);
 
+  videoOffsets.current = [instrumentOffsetSec, otwOffsetSec];      // the playback clock reads them (videoBehind)
   useSyncedVideo(instrumentVideoRef, instrumentVideoSrc, instrumentOffsetSec, curT, playing, speed);
   useSyncedVideo(otwVideoRef, otwVideoSrc, otwOffsetSec, curT, playing, speed);
 

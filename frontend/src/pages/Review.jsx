@@ -15,7 +15,7 @@ import { PopoutPortal, popOut, putBack, usePopout } from "../components/session/
 import { reviewUrl } from "../components/session/queue.js";
 import { useMavisVoice } from "../components/session/useMavisVoice.js";
 import ReplayStrip from "../components/session/ReplayStrip.jsx";
-import { useGuidedReplay } from "../components/session/useGuidedReplay.js";
+import { DEFAULT_REPLAY_SPEED, useGuidedReplay } from "../components/session/useGuidedReplay.js";
 import { useSeenTracker } from "../components/session/useSeenTracker.js";
 import { useAuth } from "../auth/AuthContext.jsx";
 import "./review.css";
@@ -56,6 +56,8 @@ export default function Review() {
   const seen = useSeenTracker({ id, enabled: inQueue, curT: timeline.curT, playing: timeline.playing,
     speed: timeline.speed, flightStartMs: timeline.flightStartMs, totalT: timeline.totalT });
   const replay = useGuidedReplay({ items, timeline, toT, onFocus: setFocusId, enabled: inQueue });
+  // a queued flight opens at 4x: the replay's speed between items (the speed menu changes it)
+  useEffect(() => { if (inQueue && timeline.speed === 1) timeline.setSpeed(DEFAULT_REPLAY_SPEED); }, [inQueue]); // eslint-disable-line react-hooks/exhaustive-deps
   // SOP rule checks, the AI debrief and the incidents sit in a column docked
   // beside the videos -- always on screen, nothing to open. The title-bar
   // chips still summarise them; clicking one points at its section.
@@ -127,9 +129,10 @@ export default function Review() {
   const checklist = useMemo(() => (inQueue ? (
     <Checklist sessionId={id} flightStartMs={timeline.flightStartMs} seekTo={timeline.seekTo}
       playFrom={timeline.playFrom} onTogglePlay={togglePlay} popoutWin={popout}
-      onLeft={setChecklistLeft} onRulesChanged={loadRules} onItems={setItems} focusId={focusId} replaying={replay.stopAt && (timeline.playing || replay.status?.kind === "waiting")} />
+      onLeft={setChecklistLeft} onRulesChanged={loadRules} onItems={setItems} focusId={focusId}
+      replaying={replay.stopAt && (timeline.playing || replay.status?.kind === "waiting")} onPlayItem={replay.playItem} />
   ) : null), [inQueue, id, timeline.flightStartMs, timeline.seekTo, timeline.playFrom, togglePlay, popout, loadRules, focusId,
-    replay.stopAt, timeline.playing, replay.status?.kind]);
+    replay.stopAt, timeline.playing, replay.status?.kind, replay.playItem]);
 
   if (err) return <div className="rev-error">Couldn't load this session.<br />{err}</div>;
   if (!summary || !flightLoaded)

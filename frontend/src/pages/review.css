@@ -1388,5 +1388,21 @@
 .rs-key--seen { background: color-mix(in srgb, var(--rev-cyan) 40%, transparent); }
 .rs-share { color: var(--rev-cyan); font-weight: 600; white-space: nowrap; }
 .rc-seen { margin: 6px 0 2px; }
-.rs-stop { display: inline-flex; align-items: center; gap: 5px; color: var(--rev-text); cursor: pointer; user-select: none; }
-.rs-stop input { margin: 0; }
+/* "Stop at items": a switch */
+.rs-switch {
+  display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px 3px 4px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: var(--fs-sm); font-weight: 600; color: var(--rev-muted);
+  background: var(--rev-panel-2); border: 1px solid var(--rev-line); transition: color .15s, border-color .15s;
+}
+.rs-switch:hover { border-color: var(--border-strong, var(--rev-line)); }
+.rs-switch.is-on { color: var(--rev-text); border-color: color-mix(in srgb, var(--rev-cyan) 55%, transparent); }
+.rs-switch__track {
+  position: relative; width: 28px; height: 16px; border-radius: 999px; flex: none;
+  background: color-mix(in srgb, var(--rev-muted) 35%, transparent); transition: background .15s;
+}
+.rs-switch.is-on .rs-switch__track { background: var(--rev-cyan); }
+.rs-switch__knob {
+  position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); transition: transform .15s;
+}
+.rs-switch.is-on .rs-switch__knob { transform: translateX(12px); }

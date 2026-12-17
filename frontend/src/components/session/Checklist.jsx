@@ -24,7 +24,9 @@ const CALLOUT_WHY = {
   ignored: "no response", late: "the rule broke anyway", burst: "3+ callouts within 30 s", cut: "cut off by another line",
   random: "picked at random", few: "",
 };
-// picking an item moves the video to 5 s before it; its Play buttons start 5 or 10 s before
+// picking an item (a click, J / K) plays it from 5 s before; its Play buttons from 5 or 10 s before.
+// From the queue that goes through onPlayItem (useGuidedReplay.js: 4x up to the item, normal speed
+// through it, a pause for the answer)
 const JUMP_BEFORE_S = 5;
 const PLAY_FROM_S = [5, 10];
 // clicking a checklist button mustn't take the keyboard focus, so J / K / 1-6 / Space / Enter
@@ -54,7 +56,7 @@ function titleOf(it) {
 // replaying: stopping at items is driving the video (playing, or paused for this answer):
 // moving on to the next item after an answer doesn't move it.
 export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, onTogglePlay, onLeft, onRulesChanged,
-  popoutWin = null, onItems, focusId = null, replaying = false }) {
+  popoutWin = null, onItems, focusId = null, replaying = false, onPlayItem = null }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
   const [cur, setCur] = useState(0);
@@ -93,10 +95,12 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
     shownAt.current = Date.now();
     if (seek && it.t != null && flightStartMs) {
       const at = Math.max(0, toT(it.t) - JUMP_BEFORE_S);
-      if (play) playFrom(at); else seekTo(at);
+      if (play && onPlayItem) onPlayItem(it, JUMP_BEFORE_S);
+      else if (play) playFrom(at);
+      else seekTo(at);
     }
     listRef.current?.querySelector(`[data-item="${it.id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [items, flightStartMs, toT, seekTo, playFrom]);
+  }, [items, flightStartMs, toT, seekTo, playFrom, onPlayItem]);
 
   useEffect(() => {
     if (focusId == null) return;
@@ -134,8 +138,8 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
       if (e.ctrlKey || e.metaKey || e.altKey || incident) return;
       const tag = (e.target?.tagName || "").toLowerCase();
       if (["input", "textarea", "select"].includes(tag) || e.target?.isContentEditable) return;
-      if (e.key === "j" || e.key === "J") { e.preventDefault(); select(Math.min(items.length - 1, cur + 1)); }
-      else if (e.key === "k" || e.key === "K") { e.preventDefault(); select(Math.max(0, cur - 1)); }
+      if (e.key === "j" || e.key === "J") { e.preventDefault(); select(Math.min(items.length - 1, cur + 1), { play: true }); }
+      else if (e.key === "k" || e.key === "K") { e.preventDefault(); select(Math.max(0, cur - 1), { play: true }); }
       else if (e.key === " ") { e.preventDefault(); onTogglePlay?.(); }
       else if (e.key === "Enter" && tag !== "button") { e.preventDefault(); window.dispatchEvent(new Event(SUBMIT_EVENT)); }
       else if (/^[1-6]$/.test(e.key) && item) {
@@ -182,7 +186,7 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
         {items.map((it, i) => (
           <li key={it.id} data-item={it.id}
             className={"cl-item is-" + it.kind + (i === cur ? " is-cur" : "") + (it.answer != null ? " is-answered" : "")}>
-            <button type="button" onMouseDown={keepFocus} className="cl-item__head" onClick={() => select(i)} aria-expanded={i === cur}>
+            <button type="button" onMouseDown={keepFocus} className="cl-item__head" onClick={() => select(i, { play: true })} aria-expanded={i === cur}>
               <span className={"cl-kind is-" + it.kind + (it.reason === "near_miss" ? " is-near" : "")}>
                 {it.kind === "breach" && it.reason === "near_miss" ? "Near miss" : KIND[it.kind]}
               </span>
@@ -199,7 +203,8 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
                       ▶ Play from
                       {PLAY_FROM_S.map((s) => (
                         <button type="button" key={s} onMouseDown={keepFocus} className="rc-linkbtn"
-                          onClick={() => playFrom(Math.max(0, toT(it.t) - s))}>{s} s before</button>
+                          onClick={() => (onPlayItem ? onPlayItem(it, s) : playFrom(Math.max(0, toT(it.t) - s)))}>
+                          {s} s before</button>
                       ))}
                     </span>
                   )}

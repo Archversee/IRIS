@@ -28,6 +28,7 @@ export default function ReplayStrip({ minT, maxT, items, breaches, seen, share, 
     : !st ? "Stops at each item still to answer"
     : st.kind === "done" ? "End of the flight"
     : st.kind === "waiting" ? `Waiting for your answer: ${KIND_LABEL[st.item.kind]} · ${titleOf(st.item)}`
+    : st.kind === "viewed" ? `Played (already answered): ${KIND_LABEL[st.item.kind]} · ${titleOf(st.item)}`
     : st.kind === "slow" ? `Normal speed for: ${KIND_LABEL[st.item.kind]} · ${titleOf(st.item)}`
     : replay.playing ? `${replay.speed}× until the next item` : "Stops at each item still to answer";
 
@@ -59,11 +60,12 @@ export default function ReplayStrip({ minT, maxT, items, breaches, seen, share, 
           title="From the start, at the speed menu's speed (4× if it's on 1×): normal speed 10 s before each item still to answer, a pause for the answer, then on again">
           ▶ Replay whole flight
         </button>
-        <label className="rs-stop" title="While the flight plays (any speed, ▶ or the replay): slow down for each item still to answer and pause for the answer"
-          onMouseDown={keepFocus}>
-          <input type="checkbox" checked={replay.stopAt} onChange={(e) => { replay.setStopAt(e.target.checked); e.target.blur(); }} />
+        <button type="button" role="switch" aria-checked={replay.stopAt} className={"rs-switch" + (replay.stopAt ? " is-on" : "")}
+          onMouseDown={keepFocus} onClick={() => replay.setStopAt(!replay.stopAt)}
+          title="While the flight plays (any speed, ▶ or the replay): slow down for each item still to answer and pause for the answer">
+          <span className="rs-switch__track"><span className="rs-switch__knob" /></span>
           Stop at items
-        </label>
+        </button>
         {statusText && <span className={"rs-status" + (st?.kind === "waiting" ? " is-waiting" : "")}>{statusText}</span>}
         <span className="rs-legend">
           <i className="rs-key rs-key--item" /> to answer <i className="rs-key rs-key--breach" /> broken rule
