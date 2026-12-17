@@ -1,6 +1,7 @@
 # AI Flight Instructor - main configuration
 sim:
   adapter: p3d           # mock | msfs | p3d | replay - overridden by: python main.py --sim <adapter>
+  #adapter: msfs
   replay:                  # --sim replay: play a logged flight back as live telemetry.
                            # To test a new flight, overwrite these two files - nothing else changes:
     file: data/recordings/replay/flight.csv   # the logger's CSV export
@@ -30,6 +31,7 @@ sim:
       snow:   { theme: "Heavy Snows" }
 
 aircraft_profile: profiles/aircraft/f22_raptor_p3d.yaml   # c172sp_g1000.yaml for MSFS / a P3D with the C172
+#aircraft_profile: profiles/aircraft/c172sp_g1000.yaml   # c172sp_g1000.yaml for MSFS / a P3D with the C172
 lesson: lessons/basic08_pattern.yaml
 
 input:
