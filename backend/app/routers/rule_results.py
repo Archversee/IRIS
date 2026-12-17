@@ -181,6 +181,11 @@ async def sign_off(session_id: UUID, body: SignOffIn, user: dict = Depends(requi
             await _record_account(conn, "flight_evaluations", "signed_off_via", ev["id"],
                                   body.via if body.via in ("review", "queue") else "review")
             await _record_account(conn, "flight_evaluations", "review_seconds", ev["id"], body.review_seconds)
+            try:    # how much of the flight whoever signed it off had been shown (Sign-off queue step 3)
+                _, share = await checklist.seen_by(conn, session_id, user["id"])
+            except asyncpg.UndefinedTableError:
+                share = None
+            await _record_account(conn, "flight_evaluations", "seen_share", ev["id"], share)
         else:
             row = await conn.fetchrow("""
                 update flight_evaluations set signed_off_by=null, signed_off_at=null
@@ -188,6 +193,7 @@ async def sign_off(session_id: UUID, body: SignOffIn, user: dict = Depends(requi
             await _record_account(conn, "flight_evaluations", "signed_off_by_id", ev["id"], None)
             await _record_account(conn, "flight_evaluations", "signed_off_via", ev["id"], None)
             await _record_account(conn, "flight_evaluations", "review_seconds", ev["id"], None)
+            await _record_account(conn, "flight_evaluations", "seen_share", ev["id"], None)
     return _row(row)
 
 

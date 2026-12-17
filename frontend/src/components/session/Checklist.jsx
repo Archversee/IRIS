@@ -49,8 +49,11 @@ function titleOf(it) {
 }
 
 // popoutWin: Review's dock popped out to its own window (DockPopout.jsx): the keys work there too.
+// onItems: the items, every time they change (the guided replay and its strip use them).
+// focusId: the guided replay reached this item: make it the current one (the video's already there).
+// replaying: the guided replay is driving the video: moving on after an answer doesn't move it.
 export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, onTogglePlay, onLeft, onRulesChanged,
-  popoutWin = null }) {
+  popoutWin = null, onItems, focusId = null, replaying = false }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
   const [cur, setCur] = useState(0);
@@ -76,22 +79,29 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
     }
   }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (data) onItems?.(data.items); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const items = data?.items || [];
   const item = items[cur];
 
-  const select = useCallback((i, { play = false } = {}) => {
+  const select = useCallback((i, { play = false, seek = true } = {}) => {
     const it = items[i];
     if (!it) return;
     setCur(i);
     setReason(null);
     shownAt.current = Date.now();
-    if (it.t != null && flightStartMs) {
+    if (seek && it.t != null && flightStartMs) {
       const at = Math.max(0, toT(it.t) - JUMP_BEFORE_S);
       if (play) playFrom(at); else seekTo(at);
     }
     listRef.current?.querySelector(`[data-item="${it.id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [items, flightStartMs, toT, seekTo, playFrom]);
+
+  useEffect(() => {
+    if (focusId == null) return;
+    const i = items.findIndex((x) => x.id === focusId);
+    if (i >= 0 && i !== cur) select(i, { seek: false });
+  }, [focusId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const answer = useCallback(async (it, value) => {
     if (busy || !it) return;
@@ -108,14 +118,14 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
       // on to the next item still to answer (after this one, then from the top)
       const i = next.findIndex((x, k) => k > cur && x.answer == null);
       const j = i >= 0 ? i : next.findIndex((x) => x.answer == null);
-      if (j >= 0) select(j);
+      if (j >= 0) select(j, { seek: !replaying });
       setErr("");
     } catch (e) {
       setErr(e.detail || e.message);
     } finally {
       setBusy(false);
     }
-  }, [busy, items, cur, reason, select, onLeft, onRulesChanged]);
+  }, [busy, items, cur, reason, select, onLeft, onRulesChanged, replaying]);
 
   // keyboard
   useEffect(() => {

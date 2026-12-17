@@ -14,6 +14,9 @@ import DebriefPanel, { DebriefChip, useDebriefJob } from "../components/session/
 import { PopoutPortal, popOut, putBack, usePopout } from "../components/session/DockPopout.jsx";
 import { reviewUrl } from "../components/session/queue.js";
 import { useMavisVoice } from "../components/session/useMavisVoice.js";
+import ReplayStrip from "../components/session/ReplayStrip.jsx";
+import { useGuidedReplay } from "../components/session/useGuidedReplay.js";
+import { useSeenTracker } from "../components/session/useSeenTracker.js";
 import { useAuth } from "../auth/AuthContext.jsx";
 import "./review.css";
 
@@ -45,6 +48,14 @@ export default function Review() {
   // MAVIS's voice, played in step with the playhead, and its captions over the OTW view
   const voice = useMavisVoice({ id, flightStartMs: timeline.flightStartMs, curT: timeline.curT,
     playing: timeline.playing, speed: timeline.speed });
+  // from the queue: the checklist's items, what's been shown of the flight, and the guided replay
+  const [items, setItems] = useState([]);
+  const [focusId, setFocusId] = useState(null);
+  const toT = useCallback((epoch) => (timeline.flightStartMs ? epoch - timeline.flightStartMs / 1000 : 0),
+    [timeline.flightStartMs]);
+  const seen = useSeenTracker({ id, enabled: inQueue, curT: timeline.curT, playing: timeline.playing,
+    speed: timeline.speed, flightStartMs: timeline.flightStartMs, totalT: timeline.totalT });
+  const replay = useGuidedReplay({ items, timeline, toT, onFocus: setFocusId });
   // SOP rule checks, the AI debrief and the incidents sit in a column docked
   // beside the videos -- always on screen, nothing to open. The title-bar
   // chips still summarise them; clicking one points at its section.
@@ -116,8 +127,9 @@ export default function Review() {
   const checklist = useMemo(() => (inQueue ? (
     <Checklist sessionId={id} flightStartMs={timeline.flightStartMs} seekTo={timeline.seekTo}
       playFrom={timeline.playFrom} onTogglePlay={togglePlay} popoutWin={popout}
-      onLeft={setChecklistLeft} onRulesChanged={loadRules} />
-  ) : null), [inQueue, id, timeline.flightStartMs, timeline.seekTo, timeline.playFrom, togglePlay, popout, loadRules]);
+      onLeft={setChecklistLeft} onRulesChanged={loadRules} onItems={setItems} focusId={focusId} replaying={replay.on} />
+  ) : null), [inQueue, id, timeline.flightStartMs, timeline.seekTo, timeline.playFrom, togglePlay, popout, loadRules, focusId,
+    replay.on]);
 
   if (err) return <div className="rev-error">Couldn't load this session.<br />{err}</div>;
   if (!summary || !flightLoaded)
@@ -146,7 +158,8 @@ export default function Review() {
       <div id="rev-dock-rules" className={"rev-dock__slot" + (flash === "rules" ? " is-flash" : "")}>
         <RuleChecksPanel sessionId={id} evaluation={rules.evaluation} missing={rules.missing} reload={loadRules}
           seekTo={timeline.seekTo} playFrom={timeline.playFrom} flightStartMs={timeline.flightStartMs}
-          queueOpenedAt={inQueue ? queue.openedAt : null} checklistLeft={inQueue ? checklistLeft : null} />
+          queueOpenedAt={inQueue ? queue.openedAt : null} checklistLeft={inQueue ? checklistLeft : null}
+          seenShare={inQueue ? seen.share : null} flushSeen={inQueue ? seen.flush : null} />
       </div>
       {inQueue && (
         <div id="rev-dock-checklist" className={"rev-dock__slot" + (flash === "checklist" ? " is-flash" : "")}>
@@ -205,7 +218,13 @@ export default function Review() {
         </div>
 
         <ScreensPanel {...screens} fitGround caption={voice.caption} />
-        <SessionTimeline {...timeline} />
+        <SessionTimeline {...timeline} strip={inQueue ? (
+          <ReplayStrip minT={timeline.chartMinT} maxT={timeline.chartMaxT} items={items}
+            breaches={(rules.evaluation?.results || []).filter((r) => (r.final_verdict || r.verdict) === "fail")
+              .flatMap((r) => (r.violations || []).filter((v) => v.t0 != null)
+                .map((v) => ({ a: toT(v.t0), b: toT(v.t1 ?? v.t0), title: r.title })))}
+            seen={seen.seen} share={seen.share} toT={toT} onSeek={timeline.seekTo} replay={replay} />
+        ) : null} />
 
         <div className="rev-bottom rev-bottom--telemetry">
           <ScanPathCard {...scanPath} />

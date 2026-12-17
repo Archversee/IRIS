@@ -94,8 +94,10 @@ export function RuleChecksChip({ evaluation, missing, onClick }) {
 // when it was opened (ms). Signing off then opens the next waiting flight, and the
 // flight is checked against its rules by itself if it hasn't been yet.
 // checklistLeft: in the queue, checklist items still to answer -- signing off waits for 0.
+// seenShare / flushSeen: in the queue, how much of the flight has been shown (useSeenTracker.js);
+// what's been shown is sent before signing off, so the saved share is up to date.
 function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playFrom, flightStartMs, queueOpenedAt = null,
-  checklistLeft = null }) {
+  checklistLeft = null, seenShare = null, flushSeen = null }) {
   const { user } = useAuth() || {};
   const nav = useNavigate();
   const isInstructor = user && (user.role === "instructor" || user.role === "admin");
@@ -113,6 +115,7 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
   const signOff = async () => {
     setBusy("Signing…"); setErr("");
     try {
+      await flushSeen?.();
       await api.signOffRules(sessionId, {
         signed_off: true, comment, via: inQueue ? "queue" : "review",
         review_seconds: inQueue ? Math.round((Date.now() - queueOpenedAt) / 1000) : null,
@@ -325,6 +328,9 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
           <h3>Sign off</h3>
           <textarea rows={3} placeholder="Comment for the trainee (optional)" value={comment}
             onChange={(e) => setComment(e.target.value)} />
+          {inQueue && seenShare != null && (
+            <div className="rc-muted rc-seen">Seen: {Math.round(seenShare * 100)} % of the flight while it played</div>
+          )}
           <div className="rc-row">
             <button className="rc-btn primary" disabled={!!busy || blocked} onClick={signOff}
               title={inQueue ? "Save the sign-off and open the next flight waiting for sign-off"

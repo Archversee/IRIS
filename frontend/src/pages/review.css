@@ -1362,3 +1362,29 @@
 .voice-caption__cut { color: #ffb347; font-weight: 600; white-space: nowrap; }
 .rc-chip.is-off { color: var(--rev-muted); }
 .cl-play { display: inline-flex; align-items: baseline; gap: 8px; color: var(--rev-cyan); }
+
+/* ---- Guided replay + whole-flight strip (ReplayStrip.jsx), under the timeline chart, queue mode only ---- */
+.tl-strip { margin-top: 4px; }
+.rs-bar {
+  position: relative; height: 16px; border-radius: 4px; cursor: pointer; overflow: hidden;
+  background: var(--rev-panel-2); border: 1px solid var(--rev-line);
+}
+.rs-seen { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--rev-cyan) 22%, transparent); }
+.rs-breach { position: absolute; top: 9px; height: 5px; background: #ff5c5c; opacity: .75; border-radius: 1px; }
+.rs-item {
+  position: absolute; top: 2px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%;
+  background: var(--c); border: 1px solid var(--c);
+}
+.rs-item.is-answered { background: transparent; opacity: .7; }
+.rs-controls { display: flex; align-items: center; gap: 8px; margin-top: 5px; flex-wrap: wrap; font-size: var(--fs-sm); }
+.rs-go { font-weight: 600; }
+.rs-go.is-on { border-color: var(--rev-cyan); color: var(--rev-cyan); }
+.rs-status { color: var(--rev-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch; }
+.rs-status.is-waiting { color: var(--rev-amber); font-weight: 600; }
+.rs-legend { margin-left: auto; color: var(--rev-muted); font-size: var(--fs-xs); display: inline-flex; align-items: center; gap: 4px; }
+.rs-key { display: inline-block; width: 9px; height: 9px; margin-left: 6px; }
+.rs-key--item { border-radius: 50%; background: #ff5c5c; }
+.rs-key--breach { height: 4px; background: #ff5c5c; opacity: .75; }
+.rs-key--seen { background: color-mix(in srgb, var(--rev-cyan) 40%, transparent); }
+.rs-share { color: var(--rev-cyan); font-weight: 600; white-space: nowrap; }
+.rc-seen { margin: 6px 0 2px; }

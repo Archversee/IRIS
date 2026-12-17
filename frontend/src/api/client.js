@@ -213,6 +213,9 @@ export const api = {
   signoffItems: (id) => req(`/signoff/sessions/${id}/items`),
   // MAVIS's voice kept with the flight (backend app/voice.py): clips with when they were heard / cut off
   sessionVoice: (id) => req(`/sessions/${id}/voice`),
+  // what of the flight this instructor has been shown while it played (Sign-off queue, guided replay)
+  signoffViews: (id) => req(`/signoff/sessions/${id}/views`),
+  addSignoffViews: (id, body) => req(`/signoff/sessions/${id}/views`, json("POST", body)),
   answerItem: (itemId, body) => req(`/signoff/items/${itemId}/answer`, json("POST", body)),
   getRuleStrictness: (userId) => req(`/users/${userId}/rule-strictness`),
   setRuleStrictness: (userId, strictness) => req(`/users/${userId}/rule-strictness`, json("PUT", { strictness })),

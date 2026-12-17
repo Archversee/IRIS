@@ -428,3 +428,39 @@ def action_of(kind: str, value: str) -> str:
         return "unsure"
     return {"rule_assess": "verdict", "breach": "agree" if value == "agree" else "override",
             "callout": "rate", "debrief": "rate", "data": "noted", "focus": "focus"}.get(kind, "answer")
+
+
+# ---------------------------------------------------------------- what was seen (step 3)
+def merge(intervals: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Overlapping or touching stretches -> one."""
+    out: list[list[float]] = []
+    for a, b in sorted((a, b) for a, b in intervals if b > a):
+        if out and a <= out[-1][1] + 0.05:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out]
+
+
+def share_seen(intervals: list[tuple[float, float]], t0: float | None, t1: float | None) -> float | None:
+    """Share of the flight [t0, t1] covered by the stretches shown (0..1)."""
+    if t0 is None or t1 is None or t1 <= t0:
+        return None
+    seen = sum(min(b, t1) - max(a, t0) for a, b in merge(intervals) if b > t0 and a < t1)
+    return round(min(1.0, seen / (t1 - t0)), 3)
+
+
+async def flight_span(conn, session_id) -> tuple[float | None, float | None]:
+    ev = await conn.fetchrow("select t_first, t_last from flight_evaluations where session_id=$1 "
+                             "order by created_at desc limit 1", session_id)
+    if ev and ev["t_first"] and ev["t_last"]:
+        return ev["t_first"].timestamp(), ev["t_last"].timestamp()
+    r = await conn.fetchrow("select min(ts) as a, max(ts) as b from flight_data where session_id=$1", session_id)
+    return (r["a"].timestamp(), r["b"].timestamp()) if r and r["a"] else (None, None)
+
+
+async def seen_by(conn, session_id, user_id) -> tuple[list[tuple[float, float]], float | None]:
+    """The stretches this user has been shown, merged, and the share of the flight they cover."""
+    rows = await conn.fetch("select t0, t1 from review_views where session_id=$1 and user_id=$2", session_id, user_id)
+    iv = merge([(r["t0"], r["t1"]) for r in rows])
+    return iv, share_seen(iv, *(await flight_span(conn, session_id)))

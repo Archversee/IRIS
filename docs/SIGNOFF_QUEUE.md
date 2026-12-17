@@ -1,6 +1,6 @@
 # Sign-off queue: design
 
-**Status:** steps 1 and 2 built (§10, §12); the rest is design. Follows `docs/ML_DATA_FORMAT.md` (§10) and the school / provenance columns in `db/schema_schools.sql`.
+**Status:** steps 1–3 built (§10, §12, §13); the rest is design. Follows `docs/ML_DATA_FORMAT.md` (§10) and the school / provenance columns in `db/schema_schools.sql`.
 
 **Decisions so far** (from the instructor's side):
 
@@ -309,7 +309,7 @@ Every model-picked item keeps `picked_by = 'model'` and `model_version`, and the
 |---|---|---|
 | 1 | Queue page (list, grouping, admin view, badge, Run check), queue bar on Review, **sign off opens the next flight**, `signed_off_via` / `review_seconds` | M · **Done**: `db/schema_signoff.sql`, `backend/app/routers/signoff.py`, `frontend/src/pages/SignOff.jsx`, queue mode in `Review.jsx` / `RuleChecksPanel.jsx` |
 | 2 | Checklist: items, answers, required before sign-off, `review_items` / `review_actions` / `callout_ratings`, keyboard | L · **Done**: `backend/app/signoff.py` (+ `signoff_selftest.py`), checklist endpoints in `routers/signoff.py`, `frontend/src/components/session/Checklist.jsx` (§12) |
-| 3 | Guided replay: whole-flight strip, speed, pause at items, `review_views` / `seen_share` | M |
+| 3 | Guided replay: whole-flight strip, speed, pause at items, `review_views` / `seen_share` | M · **Done**: `useGuidedReplay.js`, `ReplayStrip.jsx`, `useSeenTracker.js`, view endpoints in `routers/signoff.py` (§13) |
 | 4 | Focus goals: set at sign-off; streak checked at each sign-off; "Your focus" card on Progress, focus line on Review, result in the checklist | M (IRIS only; MAVIS unchanged) |
 | 5 | Sign-off stats card on Progress | S |
 
@@ -335,3 +335,11 @@ What the code does, including the choices made while building it:
 - **Keys:** J / K, 1–6, Space, Enter, on the Review page and in the popped-out dock window alike. Mouse clicks on checklist buttons don't take the keyboard focus, so the keys keep working after a click.
 - **The queue page** shows "Checklist: 3 of 15 answered" for flights whose checklist exists, and uses its real size for the time estimate.
 - **Self-test:** `python -m app.signoff_selftest` (from `backend/`).
+
+## 13. As built: step 3 (the guided replay)
+
+- **Where:** under Review's timeline chart, only from the queue: the whole-flight strip (lined up with the chart's time axis), **▶ Replay whole flight**, its speed (2× / 4× / 8×, 4× by default), what it's doing, and **Seen N %**. The timeline's own speed menu also gained 4× and 8×.
+- **The strip:** a dot per checklist item (hollow once answered), a red bar per broken rule's stretch, and shading over what's been shown. Click anywhere to go there.
+- **The replay** (`useGuidedReplay.js`): the chosen speed through stretches with nothing to answer; normal speed from 10 s before each item still to answer; through "the moment" (a breach: its length, 3–20 s; a callout: what was heard of it + 3 s, up to 15 s; anything else: 3 s), then a pause, with the checklist on that item. Answering (keys or click) carries on by itself; pressing play without answering carries on too and leaves the item to answer. Answered items go by at speed. It stops at the end instead of looping. Pausing, seeking and picking items by hand still work in the middle of it; while it runs, moving on after an answer doesn't move the video.
+- **Seen** (`useSeenTracker.js`): every stretch the playhead runs through while playing, at any speed, is sent in batches (every 5 s and whenever playback stops) to `review_views`. A step counts as watched when it's about as far as the time that passed × the speed; a seek moves further, so a jump isn't counted as seen. Earlier visits to the flight count too. The share for whoever signs off is saved as `flight_evaluations.seen_share` (shown in the Sign off box as "Seen: N % of the flight while it played"). It's a fact about the review, not a gate.
+- **Clicking the replay buttons or its speed menu doesn't take the keyboard focus**, so 1–6, Space and Enter keep working (Enter on a focused button would press it again).

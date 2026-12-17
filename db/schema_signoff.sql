@@ -84,3 +84,28 @@ begin
     );
 end
 $$;
+
+-- =====================================================================
+--  Sign-off queue, step 3: the guided replay (docs/SIGNOFF_QUEUE.md §5.1)
+--  Which parts of the flight were shown while reviewing it (review_views),
+--  and the share of it seen by whoever signed it off (seen_share).
+-- =====================================================================
+do $$
+begin
+    if to_regclass('flight_evaluations') is null then
+        return;
+    end if;
+    alter table flight_evaluations add column if not exists seen_share real;   -- 0..1, at sign-off
+
+    create table if not exists review_views (
+        id          bigint generated always as identity primary key,
+        session_id  uuid not null references sessions(id) on delete cascade,
+        user_id     uuid references users(id) on delete set null,
+        t0          double precision not null,      -- epoch s: a stretch of the flight shown while playing
+        t1          double precision not null,
+        speed       real not null,                  -- the playback speed it was shown at
+        at          timestamptz not null default now()
+    );
+    create index if not exists review_views_session on review_views (session_id, user_id);
+end
+$$;

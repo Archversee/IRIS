@@ -9,6 +9,8 @@ an instructor's sign-off, in the order they're reviewed, one after another.
         how many are waiting (the sidebar badge)
   GET /signoff/sessions/{id}/items
         the flight's checklist (made the first time; app/signoff.py), with the answers so far
+  GET  /signoff/sessions/{id}/views    the parts of the flight this instructor has been shown, and the share seen
+  POST /signoff/sessions/{id}/views    {views: [{t0, t1, speed}]}: stretches shown while playing (epoch s), in batches
   POST /signoff/items/{id}/answer
         {value, reason?, note?, seconds_open?}: answer one item. A rule to assess also sets the
         rule's verdict (as the SOP panel's Met / Not met does); a breach marked "not a breach"
@@ -344,3 +346,44 @@ async def _sync_breach_verdict(conn, result_id: int, evaluation_id, user: dict) 
                            "reviewed_at=now() where id=$1", result_id, _who(user))
         return True
     return False
+
+
+# ---------------------------------------------------------------- what was seen (step 3)
+MAX_VIEW_S = 4 * 3600          # one stretch can't be longer than this
+MAX_VIEWS = 500                # per request
+
+
+class ViewIn(BaseModel):
+    t0: float
+    t1: float
+    speed: float = Field(default=1.0, gt=0, le=64)
+
+
+class ViewsIn(BaseModel):
+    views: list[ViewIn] = Field(default_factory=list, max_length=MAX_VIEWS)
+
+
+@router.get("/sessions/{session_id}/views")
+async def views(session_id: UUID, user: dict = Depends(require_instructor)):
+    await access.check(session_id, user)
+    try:
+        async with db.acquire() as conn:
+            iv, share = await checklist.seen_by(conn, session_id, user["id"])
+    except asyncpg.UndefinedTableError as e:
+        raise _missing_tables(e)
+    return {"intervals": [[a, b] for a, b in iv], "seen_share": share}
+
+
+@router.post("/sessions/{session_id}/views")
+async def add_views(session_id: UUID, body: ViewsIn, user: dict = Depends(require_instructor)):
+    await access.check(session_id, user)
+    rows = [(session_id, user["id"], v.t0, v.t1, v.speed) for v in body.views if 0 < v.t1 - v.t0 <= MAX_VIEW_S]
+    try:
+        async with db.acquire() as conn:
+            if rows:
+                await conn.executemany("insert into review_views (session_id, user_id, t0, t1, speed) "
+                                       "values ($1,$2,$3,$4,$5)", rows)
+            _, share = await checklist.seen_by(conn, session_id, user["id"])
+    except asyncpg.UndefinedTableError as e:
+        raise _missing_tables(e)
+    return {"saved": len(rows), "seen_share": share}

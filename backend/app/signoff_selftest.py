@@ -131,6 +131,15 @@ def main() -> int:
     check("display order", order == ["data:low_eye_coverage", "assess:15", "assess:14", "callout:1", "breach:11:0",
                                      "callout:2", "breach:12:0", "debrief:7"], order)
 
+    # ---- what was seen
+    from .signoff import merge, share_seen
+    check("merge overlapping and touching", merge([(5, 10), (0, 3), (3, 4), (9, 12)]) == [(0, 4), (5, 12)],
+          merge([(5, 10), (0, 3), (3, 4), (9, 12)]))
+    check("share seen, clipped to the flight", share_seen([(-10, 25), (50, 75), (90, 200)], 0, 100) == 0.6,
+          share_seen([(-10, 25), (50, 75), (90, 200)], 0, 100))
+    check("share seen: nothing shown", share_seen([], 0, 100) == 0.0)
+    check("share seen: no flight span", share_seen([(0, 1)], None, None) is None)
+
     print("\n" + ("all passed" if not _fails else f"{_fails} FAILED"))
     return 1 if _fails else 0
 
