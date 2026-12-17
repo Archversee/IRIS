@@ -5,7 +5,14 @@ sentence it said -- its audio, when it was due to start, when each listening
 device (tablet, sim PC page) started playing it, and whether a more urgent line
 cut it off (when, by what) or it was never said at all. The bridge
 (mavis_bridge.py) copies the entries into voice_clips as they change, and the
-audio into <video_dir>/voice/<session id>/ (MAVIS keeps its WAVs only while it runs).
+audio into a folder per flight (MAVIS keeps its WAVs only while it runs), named so
+it can be found by eye:
+
+  <video_dir>/voice/2026-12-17_1623_Steep-Turns-Alex-Tan_a0b1c2d3/16-24-05_turn-base-now.wav
+                    flight start, its name, the start of its id    when it was first said, the words
+
+(Flights saved before this have voice/<session id>/say_N.wav: still played and deleted the same way.)
+The voice folder is kept out of Git (.gitignore), like the video recordings.
 
   GET /sessions/{id}/voice   the flight's clips, for Review (who may see the flight: access.viewer)
 
@@ -22,6 +29,7 @@ import os
 import re
 import shutil
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -72,12 +80,61 @@ async def ensure_schema() -> None:
         log.warning("voice_clips not created: %s", e)
 
 
-def voice_dir(session_id) -> Path:
-    return Path(settings.video_dir) / "voice" / str(session_id)
+def voice_root() -> Path:
+    return Path(settings.video_dir) / "voice"
 
 
-def delete_files(session_id) -> None:
-    shutil.rmtree(voice_dir(session_id), ignore_errors=True)
+def slug(text: str, max_len: int) -> str:
+    """Words for a file name: letters and digits, anything else a single '-', on any OS."""
+    out = re.sub(r"[^\w]+", "-", text or "", flags=re.UNICODE).replace("_", "-").strip("-")
+    return out[:max_len].rstrip("-")
+
+
+def folder_name(name: str | None, started: datetime | None, session_id) -> str:
+    """2026-12-17_1623_Steep-Turns-Alex-Tan_a0b1c2d3: when the flight started (this PC's
+    time), its name, and the start of its id (two flights can share a name and minute)."""
+    when = started.astimezone().strftime("%Y-%m-%d_%H%M") if started else "undated"
+    return f"{when}_{slug(name or '', 60) or 'flight'}_{str(session_id)[:8]}"
+
+
+def clip_name(text: str, t: float | None, ext: str) -> str:
+    """16-24-05_turn-base-now.wav: when it was first said (this PC's time) and its first words."""
+    when = datetime.fromtimestamp(t).strftime("%H-%M-%S") if t else "clip"
+    return f"{when}_{slug(text, 48).lower() or 'line'}{ext or '.wav'}"
+
+
+_folders: dict[str, str] = {}      # session id -> its voice folder name, made once per session
+
+
+async def session_folder(conn, session_id) -> str:
+    key = str(session_id)
+    if key not in _folders:
+        # a folder already in use for this flight (IRIS restarted mid-flight) stays the one
+        f = await conn.fetchval("select file from voice_clips where session_id=$1 and file is not null limit 1",
+                                session_id)
+        if f:
+            _folders[key] = f.split("/")[1] if f.count("/") >= 2 else key
+        else:
+            s = await conn.fetchrow("select name, coalesce(started_at, created_at) as at from sessions where id=$1",
+                                    session_id)
+            _folders[key] = folder_name(s["name"] if s else None, s["at"] if s else None, session_id)
+    return _folders[key]
+
+
+async def folders_of(conn, session_id) -> list[Path]:
+    """The flight's voice folder(s), looked up BEFORE the session is deleted (the rows go with it)."""
+    rows = await conn.fetch("select distinct split_part(file, '/', 2) as d from voice_clips "
+                            "where session_id=$1 and file like 'voice/%/%'", session_id)
+    names = {r["d"] for r in rows if r["d"]} | {str(session_id)}      # + the old voice/<id>/ layout
+    return [voice_root() / n for n in names]
+
+
+def delete_folders(folders: list[Path]) -> None:
+    root = voice_root().resolve()
+    for f in folders:
+        if f.resolve().parent == root:          # only ever a folder directly under voice/
+            shutil.rmtree(f, ignore_errors=True)
+        _folders.pop(f.name, None)
 
 
 def _num(v):
@@ -129,14 +186,21 @@ def _download(url: str, dest: Path) -> None:
     os.replace(tmp, dest)
 
 
-async def fetch(session_id: UUID, url: str, base: str) -> None:
-    """Copy one clip's audio from MAVIS (it deletes its own copies when it closes) and point
-    every clip that used it at the copy. The same sentence said again reuses the same file."""
-    name = re.sub(r"[^\w.-]", "_", os.path.basename(urlsplit(url).path))[:120] or "clip.wav"
-    dest = voice_dir(session_id) / name
+async def fetch(session_id: UUID, entry: dict, base: str) -> None:
+    """Copy one clip's audio from MAVIS (it deletes its own copies when it closes) into the
+    flight's voice folder, named by when it was said and its words, and point every clip that
+    used it at the copy. The same sentence said again reuses the same file (MAVIS does too)."""
+    url = entry["url"]
+    heard = [v for v in (entry.get("heard") or {}).values() if _num(v) is not None]
+    t = min(map(float, heard)) if heard else _num(entry.get("start_t"))
+    ext = os.path.splitext(urlsplit(url).path)[1].lower()
     try:
-        if not dest.exists():
-            await asyncio.to_thread(_download, base + url, dest)
+        async with db.acquire() as conn:
+            folder = voice_root() / await session_folder(conn, session_id)
+        dest = folder / clip_name(entry.get("text") or "", t, ext if re.fullmatch(r"\.\w{1,5}", ext) else ".wav")
+        if dest.exists():               # another sentence with the same words in the same second
+            dest = dest.with_name(f"{dest.stem}_{entry.get('seq')}{dest.suffix}")
+        await asyncio.to_thread(_download, base + url, dest)
     except Exception as e:
         log.warning("voice: couldn't copy %s from MAVIS: %s", url, e)
         return

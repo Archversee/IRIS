@@ -346,7 +346,7 @@ class MavisBridge:
                     url = e.get("url")
                     if url and url not in cur.voice_urls:
                         cur.voice_urls.add(url)
-                        asyncio.create_task(voice.fetch(session_id, url, voice.mavis_http_base(self.ws_url)))
+                        asyncio.create_task(voice.fetch(session_id, e, voice.mavis_http_base(self.ws_url)))
 
         flights = state.get("flights")
         if flights is not None:

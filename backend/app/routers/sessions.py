@@ -192,6 +192,7 @@ async def delete_session(session_id: UUID, user: dict = Depends(current_user)):
     try:
         async with db.acquire() as conn:
             files = await videos.session_files(conn, session_id)
+            voice_folders = await voice.folders_of(conn, session_id)     # before its rows go with it
             result = await conn.execute("delete from sessions where id = $1", session_id)
     except BaseException:
         deleted_sessions.discard(session_id)     # still there: keep saving its data
@@ -200,4 +201,4 @@ async def delete_session(session_id: UUID, user: dict = Depends(current_user)):
         raise HTTPException(404, "Session not found")
     await deleted_sessions.remember(session_id)
     videos.delete_files(files)
-    voice.delete_files(session_id)          # MAVIS's voice copied for Review (app/voice.py)
+    voice.delete_folders(voice_folders)     # MAVIS's voice copied for Review (app/voice.py)
