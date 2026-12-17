@@ -157,6 +157,7 @@ already is**:
 - **Where it lives:** `pose`, `pose_at()` and `live_video()` in `runtime/speech.py`; the clip's start frame travels to the tablet as `phase` on each clip.
 - **Repeated lines.** A clip already made is reused only if it starts within 12 frames (0.5 s) of the wanted frame, or the line is urgent (rank 3+: turn/roll-out/safety calls must not wait). Otherwise the sentence is rendered again from the right frame (`say_N_p<frame>.mp4`). Clips made ahead of time (the briefing) start on frame 0 and are always reused.
 - **Measured:** the jump from the end of one sentence to the start of the next dropped from 9.1 to 2.2 (a normal frame-to-frame change is 0.8).
+- **Cut, don't dissolve, when the poses match.** Blending two different mouth shapes shows as a ghost (doubled eyes and lips). The tablet compares the new clip's start frame with the frame the picture is on (the previous clip's end, or the idle loop's) and replaces it with a plain cut if they are within 6 frames; only when they differ more does the new clip dissolve in over 200 ms.
 - **The idle loop file.** `frontend/public/media/avatar/idle_cycle.mp4` is made by `python tools/make_idle_cycle.py` (400 frames: `idle.mp4`'s first 8 s at 25 fps, forward then backward; run it again whenever `idle.mp4` changes). `*.mp4` is git-ignored, so add it with `git add -f`. If it is missing the tablet falls back to `idle.mp4` and clips can no longer start on the frame the picture is on.
 - **A MuseTalk server started before this change ignores `start`** (it renders from frame 0 while MAVIS assumes otherwise, which makes the poses wrong). Fully quit MAVIS, and the old server with it, after updating.
 
@@ -186,7 +187,8 @@ These came from measuring real renders and a screen recording of the tablet.
 2. **Encoder colour bias.** The default 4:2:0 conversion darkened the whole picture by about 1 level; the encoder now uses `scale=flags=accurate_rnd+full_chroma_int+bicubic`.
 3. **Gaps between sentences showed the idle loop.** Fixed with the 1.2 s hold, the two alternating clip players, and a single fade to idle.
 4. **Glow ring flickered between sentences.** It dropped for about 0.2 s, darkening the top of the frame. It is now held on through the gaps.
-5. **Pose jump at each sentence start.** Every clip used to start at avatar frame 0. Each clip now starts on the loop frame where the picture is (section 4.6); the 200 ms dissolve hides what is left.
+5. **Pose jump at each sentence start.** Every clip used to start at avatar frame 0. Each clip now starts on the loop frame where the picture is (section 4.6); a plain cut when the poses match, a 200 ms dissolve when they do not.
+6. **Colour tags.** Clips are labelled BT.709 like the avatar video, so browsers decode both alike (see 8).
 
 ---
 
@@ -223,7 +225,7 @@ These came from measuring real renders and a screen recording of the tablet.
 - **Loop is 8 s, ping-pong** (silent idle too: `idle_cycle.mp4` is 16 s, repeated). Sentences chain exactly, but the **first sentence of a burst** starts on a *predicted* frame, so a small step (a fraction of a second of motion) can remain, and the **first burst after the page loads** starts on frame 0 because MAVIS does not know where that tablet's idle loop is. A repeated, non-urgent line is rendered again (extra wait of up to about the render time) unless a saved clip starts close enough; urgent calls reuse the saved clip and may step.
 - **Half-size output and the tiny decoder** lose fine mouth and teeth detail. The `sd` decoder is sharper and about 3x slower.
 - **Skin tone** is matched to within about 3% on the one 4 s sentence I tested; other sentences may differ slightly, and the lips themselves cannot be colour-corrected.
-- **Colour tags.** The MuseTalk clips and `idle.mp4` are both untagged `yuv420p`. A browser may decode them with slightly different matrices. Measured as about 1 level of hue shift; left alone.
+- **Colour tags (fixed).** The avatar video is untagged HD `yuv420p`, which browsers decode as BT.709; an untagged clip this small (502x676) is decoded as BT.601 instead, which showed as a paler, less red face (about 4 levels lower red and green, measured) whenever a clip played. The clips and `idle_cycle.mp4` are now labelled BT.709 (limited range) with a bitstream filter (`h264_metadata`) that rewrites only the tags, not a pixel; after that a decoded clip matches the idle loop within about 1 level. Do not add `-colorspace` encoder options for this: ffmpeg then also changes the conversion and the data shifts.
 
 ### Sync and playback
 - The clip is silent and the browser follows the audio clock; a stalled request on the tablet can put the lips off the words until the clip re-seeks.
@@ -1028,7 +1030,13 @@ def _render(wav: str, out: str, start: int = 0) -> dict:
             [FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{OUT_W}x{OUT_H}",
              "-r", str(FPS), "-i", "-", "-vf", "scale=flags=accurate_rnd+full_chroma_int+bicubic",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", str(cli.crf),
-             "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp],
+             "-pix_fmt", "yuv420p",
+             # Label the clip BT.709, limited range, like the avatar video it is drawn on, without
+             # touching a pixel (a bitstream filter rewrites only the stream's colour tags). Unlabelled,
+             # a clip this small is decoded by browsers as BT.601: a visibly paler, less red picture
+             # than the avatar's own video next to it.
+             "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0",
+             "-movflags", "+faststart", tmp],
             stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         n = 0
         tone: dict = {}                        # this sentence's running colour correction (see _blend)

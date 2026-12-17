@@ -30,6 +30,10 @@ const IDLE_FALLBACK = "/media/avatar/idle.mp4";   // if idle_cycle.mp4 is missin
 const LOOP_FRAMES = 400;
 const CLIP_FPS = 25;
 
+const CUT_FRAMES = 6;     // a new clip beginning within this many frames (0.24 s) of the picture replaces it with a plain cut:
+                          // blending two different mouths only makes a ghost, so it dissolves in only when the poses differ
+const loopDist = (a, b) => { const d = Math.abs(a - b) % LOOP_FRAMES; return Math.min(d, LOOP_FRAMES - d); };
+
 // idle_cycle.mp4's time showing the same frame as `t` seconds into a clip that began on frame `phase`
 function idleTimeAt(t, phase = 0) {
   return ((phase + Math.floor(t * CLIP_FPS)) % LOOP_FRAMES) / CLIP_FPS;
@@ -49,6 +53,7 @@ export default function AvatarBox({ speaking }) {
   const [hold, setHold] = useState(false);          // the face layers are up (a sentence is playing, or just was)
   const [shown, setShown] = useState(null);         // what the layers show: "talk" loop, a lip-sync "clip", or nothing yet
   const [front, setFront] = useState(0);
+  const [cut, setCut] = useState(false);          // the front clip replaced the picture with a cut (no dissolve)
   const holdRef = useRef(false);
   const shownRef = useRef(null);
   const face = useFace();
@@ -112,6 +117,15 @@ export default function AvatarBox({ speaking }) {
       if (v.paused && !v.ended) v.play().catch(() => {});
     };
     const shownNow = () => {                           // the new clip is on screen: swap, old one goes underneath
+      const prev = clipRefs[frontRef.current].current;
+      const idle = videoRef.current;
+      let seamless = false;                            // does it begin where the picture is?
+      if (shownRef.current === "clip" && prev) {
+        seamless = loopDist((phaseRef.current + Math.floor(prev.currentTime * CLIP_FPS)) % LOOP_FRAMES, phase0) <= CUT_FRAMES;
+      } else if (shownRef.current !== "talk" && idle) {
+        seamless = loopDist(Math.round(idle.currentTime * CLIP_FPS) % LOOP_FRAMES, phase0) <= CUT_FRAMES;
+      }
+      setCut(seamless);
       clipRefs[frontRef.current].current?.pause();
       frontRef.current = next;
       phaseRef.current = phase0;
@@ -159,7 +173,7 @@ export default function AvatarBox({ speaking }) {
               <video
                 key={i}
                 ref={clipRefs[i]}
-                className={"mavis-avatar__face" + (shown === "clip" ? (i === front ? " is-on is-front" : " is-on") : "")}
+                className={"mavis-avatar__face" + (shown === "clip" ? (i === front ? " is-on is-front" + (cut ? " is-cut" : "") : " is-on") : "")}
                 muted
                 playsInline
                 preload="auto"

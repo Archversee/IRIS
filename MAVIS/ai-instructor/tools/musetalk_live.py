@@ -235,7 +235,13 @@ def _render(wav: str, out: str, start: int = 0) -> dict:
             [FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{OUT_W}x{OUT_H}",
              "-r", str(FPS), "-i", "-", "-vf", "scale=flags=accurate_rnd+full_chroma_int+bicubic",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", str(cli.crf),
-             "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp],
+             "-pix_fmt", "yuv420p",
+             # Label the clip BT.709, limited range, like the avatar video it is drawn on, without
+             # touching a pixel (a bitstream filter rewrites only the stream's colour tags). Unlabelled,
+             # a clip this small is decoded by browsers as BT.601: a visibly paler, less red picture
+             # than the avatar's own video next to it.
+             "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0",
+             "-movflags", "+faststart", tmp],
             stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         n = 0
         tone: dict = {}                        # this sentence's running colour correction (see _blend)
