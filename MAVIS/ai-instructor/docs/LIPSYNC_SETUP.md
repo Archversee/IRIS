@@ -267,6 +267,7 @@ shows up as a change. Tell the user, so they don't commit one PC's paths over th
 | `live lip-sync too slow for say_N.wav` on every line | A render took over `live_max_wait_s`. Check the benchmark speed. First suspect another program using the GPU heavily; the laptop GPU in power-saving mode is another cause. |
 | Port 8790 already in use by something else | Set `live_port` to another free port. |
 | The head jumps at the start of sentences, or the log says `using the MuseTalk server already on port 8790` after an update | A MuseTalk server started before the update is still running; it ignores the new `start` frame. Quit MAVIS completely (and stop the old server) and start it again. |
+| The avatar freezes briefly or jumps between sentences | Same cause as above (old MuseTalk server, or an old tablet page). Stop whatever listens on port 8790, restart MAVIS, `npm run build` in `frontend/`, Ctrl+F5. Full checklist: `MUSETALK_GUIDE.md` §7.1. |
 | The avatar's idle loop looks different / poses step | `idle_cycle.mp4` missing (the tablet then uses `idle.mp4`): run `tools/make_idle_cycle.py`. |
 | `Error no file named diffusion_pytorch_model.safetensors` in the log | Harmless. diffusers looks for that file first, then loads the `.bin`. |
 

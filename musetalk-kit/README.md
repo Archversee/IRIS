@@ -108,6 +108,14 @@ prepared, add `-RedoAvatar` to the same command (keeping its name).
 | `start_server.bat` | **Made by the install**: starts the server |
 | `test_result.mp4`, `test_speech.wav`, `install.log` | **Made by the install**: the test video, its speech, and a log |
 
+## Playing the clips smoothly (for a developer)
+
+- **Update = restart the server.** A server started before you changed `musetalk_server.py` keeps running the old code. Stop whatever listens on its port, then start it again (`start_server.bat`). A render reply that has `"start"` and `"end"` is the new version.
+- **Never leave the last frame on screen.** When a clip ends, play the idle loop made from the same frames, beginning on the frame the clip ended on (the server returns it as `end`).
+- **Fetch the next clip while the current one plays**, and play it from memory. Fetching only when the previous one ends freezes the picture for the length of the download.
+- **Start each clip on the frame where the picture is** (`start`), so the head doesn't jump.
+- The GPU is the limit: about 0.3 s of rendering per second of speech on a free card, far slower if a game is using it. Render one clip at a time.
+
 ## Troubleshooting
 
 | What you see | What to do |

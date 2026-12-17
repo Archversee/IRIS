@@ -338,6 +338,8 @@ limits (speed, how long one sentence can be, what can still step) and how to reu
 another project are in
 [`MAVIS/ai-instructor/docs/MUSETALK_GUIDE.md`](MAVIS/ai-instructor/docs/MUSETALK_GUIDE.md); a
 ready-to-run installer for another project, with no MAVIS needed, is in [`musetalk-kit/`](musetalk-kit/README.md).
+**After updating MAVIS, always stop the old MuseTalk server first** (quitting MAVIS does not stop it), start MAVIS, rebuild/refresh the tablet page (`npm run build` in `frontend/`, then Ctrl+F5), and confirm the log says `starting MuseTalk` rather than `using the MuseTalk server already on port 8790`. The checklist and tuning steps are in §7.1-7.2 of the guide. Skipping this gives freezes and pose jumps with no error.
+
 `*.mp4` is git-ignored: `idle_cycle.mp4` has to be added with `git add -f`, like the other
 avatar videos (if it is missing, the tablet falls back to `idle.mp4` and the poses can step).
 

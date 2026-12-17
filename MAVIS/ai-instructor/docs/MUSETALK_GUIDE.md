@@ -201,6 +201,38 @@ These came from measuring real renders and a screen recording of the tablet.
   `MuseTalk\.venv\Scripts\python.exe -I tools\musetalk_live.py --musetalk <MuseTalk> --bench <wav>`
 - **Paths in `config.yaml`** contain the Windows user name; do not commit one PC's paths over another's.
 
+### 7.1 Smoothness checklist (do these after every update, and on a new PC)
+
+The avatar only runs smoothly when **all four parts are on the same version**. A mismatch gives jumps or freezes with no error message.
+
+1. **Stop the old MuseTalk server.** Quitting MAVIS does not stop it. Close its window, or:
+   `Stop-Process -Id (Get-NetTCPConnection -LocalPort 8790 -State Listen).OwningProcess -Force`
+   Then `Get-NetTCPConnection -LocalPort 8790 -State Listen` should print nothing.
+2. **Start MAVIS** and wait for `live lip-sync: ready after NN s` (loading takes 40 to 140 s, longer when the GPU is busy). The log must say `starting MuseTalk`, not `using the MuseTalk server already on port 8790`.
+3. **Rebuild the tablet page** after any change under `frontend/` (`cd frontend; npm run build`) and **hard-refresh** every PC and tablet page with Ctrl+F5. The page at `:3000` serves `frontend/dist`.
+4. **Check the server really is the new one.** A render reply must contain `"start"` and `"end"`:
+   `curl -X POST localhost:8790/render -H "content-type: application/json" -d "{\"wav\":\"<a wav>\",\"out\":\"<out.mp4>\",\"start\":390}"`
+   gives `... "start": 390, "end": 65 ...` (it wraps past 399). No `start`/`end` means an old server.
+5. **Make sure `idle_cycle.mp4` exists** in `frontend/public/media/avatar/` (`python tools/make_idle_cycle.py`). Without it the poses step.
+
+### 7.2 Optimisation steps
+
+| Step | Why | What to do |
+|---|---|---|
+| Keep the GPU free | Render speed is the main limit. 0.2 to 0.3 s per second of speech on a free GPU, over 10x slower when a game or sim has it | Run nothing else heavy on the GPU while testing; if a render passes `live_max_wait_s` (4 s) the sentence goes out without video |
+| Leave `--no-tone-match` off | Generated lower faces are 9 to 13% darker than real skin; the tone match fixes it | Default is on; use the flag only to measure |
+| Short sentences | Render time and wait grow with length | Keep to about 25 words (`coach/llm_coach.py` prompt, `clip_spoken(..., 30)`) |
+| Pipelining | While a sentence's video renders and plays, the next one's voice is made and its files are downloaded into the tablet | Automatic (`speech.py` makes the next voice early; `useInstructorVoice.js` fetches ahead). Don't add a second render thread: the GPU is the limit |
+| Briefing made ahead | The briefing's sentences are rendered during the intro video, chained frame to frame | Automatic (`prewarm_speech`) |
+| Wi-Fi for the tablet | Each sentence is a 100 to 300 kB video plus the audio | Use 5 GHz Wi-Fi; the fetch-ahead hides normal delays |
+| Don't change `idle.mp4` casually | The avatar, `idle_cycle.mp4` and the clips share the same 400 frames | If it changes, re-run the avatar prepare step **and** `make_idle_cycle.py`, then restart the server |
+
+### 7.3 How it was checked
+
+- A screen recording of the tablet page after the update showed **no freezes** (no stretch of four or more identical frames) and no jump bigger than normal mouth movement.
+- A headless-browser test (`AvatarBox` and the voice hook with stand-in clips, 0 and 300 ms of network delay) measured freezes between sentences of 0.2 to 0.6 s with the old code, and none over 0.07 s with the new.
+- The earlier recordings that "still flickered" were made while an **old MuseTalk server** was running, which ignores the start frame. That is the most common cause of regressions: see step 1 above.
+
 ---
 
 ## 8. Limits
@@ -300,6 +332,7 @@ process, `musetalk_live.py` needs changing so the avatar's frames, masks and lat
 | Symptom | Likely cause |
 |---|---|
 | Avatar plays the talking loop for every sentence | Server not ready yet, `live: false`, paths wrong, or renders slower than 4 s (busy GPU) |
+| Freezes or jumps between sentences after an update | Almost always an old MuseTalk server still running: see §7.1. |
 | `using the MuseTalk server already on port 8790` after a code change | Old server still running; quit MAVIS fully |
 | No prepared avatar error at server start | Run the avatar preparation (section 3, step 7) |
 | Face looks darker during speech | Old server code (no tone matching), or `--no-tone-match` set |
