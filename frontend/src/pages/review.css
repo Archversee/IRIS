@@ -1286,3 +1286,63 @@
 .rev-queue__back { color: var(--accent); text-decoration: none; font-weight: 600; }
 .rev-queue__pos { color: var(--muted); white-space: nowrap; }
 .rev-queue__nav { padding: 2px 8px; }
+
+/* ---- Sign-off checklist (components/session/Checklist.jsx), queue mode only ---- */
+/* three panes in the docked column: the checklist gets the most room */
+.rev-dock.rev-dock--queue { grid-template-rows: minmax(0, 1.4fr) minmax(0, 0.7fr) minmax(0, 1fr); }
+@media (orientation: landscape) and (min-width: 900px) {
+  .rev-dock.rev-dock--popout.rev-dock--queue { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr); grid-template-rows: minmax(0, 1fr); }
+}
+.cl-count { font-size: var(--fs-sm); color: var(--rev-amber); font-weight: 600; }
+.cl-count.is-done { color: var(--rev-green); }
+.cl-keys { font-size: var(--fs-xs); margin-bottom: 8px; }
+.cl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cl-item { border: 1px solid var(--rev-line); border-left-width: 3px; border-radius: 8px; background: var(--rev-panel-2); }
+.cl-item.is-cur { border-color: var(--rev-cyan); box-shadow: 0 0 0 1px var(--rev-cyan); }
+.cl-item.is-answered:not(.is-cur) { opacity: .72; }
+.cl-item.is-breach { border-left-color: #ff5c5c; }
+.cl-item.is-callout { border-left-color: var(--rev-violet); }
+.cl-item.is-rule_assess { border-left-color: var(--rev-amber); }
+.cl-item.is-debrief { border-left-color: var(--rev-teal); }
+.cl-item.is-data { border-left-color: var(--rev-muted); }
+.cl-item__head {
+  width: 100%; display: flex; align-items: baseline; gap: 8px; padding: 7px 10px; text-align: left;
+  background: none; border: 0; color: var(--rev-text); font: inherit; cursor: pointer;
+}
+.cl-kind { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--rev-muted); white-space: nowrap; }
+.cl-kind.is-breach { color: #ff5c5c; }
+.cl-kind.is-breach.is-near { color: var(--rev-amber); }
+.cl-kind.is-callout { color: var(--rev-violet); }
+.cl-kind.is-rule_assess { color: var(--rev-amber); }
+.cl-kind.is-debrief { color: var(--rev-teal); }
+.cl-time { font-variant-numeric: tabular-nums; color: var(--rev-muted); font-size: var(--fs-sm); }
+.cl-item__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cl-item.is-cur .cl-item__title { white-space: normal; }
+.cl-item:not(.is-cur) .cl-item__title { white-space: nowrap; }
+.cl-answer { font-size: var(--fs-xs); font-weight: 700; color: var(--rev-green); white-space: nowrap; }
+.cl-item__body { padding: 0 10px 10px; display: flex; flex-direction: column; gap: 8px; }
+.cl-detail { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); }
+.cl-near { color: var(--rev-amber); }
+.cl-tools { display: flex; gap: 14px; flex-wrap: wrap; }
+.cl-reasons { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: var(--fs-sm); }
+.cl-chip {
+  font: inherit; font-size: var(--fs-xs); padding: 2px 8px; border-radius: 999px; cursor: pointer;
+  background: var(--rev-panel); border: 1px solid var(--rev-line); color: var(--rev-text);
+}
+.cl-chip.is-on { border-color: var(--rev-amber); color: var(--rev-amber); }
+.cl-answers { display: flex; flex-wrap: wrap; gap: 6px; }
+.cl-ans {
+  font: inherit; font-size: var(--fs-sm); display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  padding: 4px 10px; border-radius: 6px; background: var(--rev-panel); border: 1px solid var(--border-strong, var(--rev-line));
+  color: var(--rev-text);
+}
+.cl-ans:hover:not(:disabled) { border-color: var(--rev-cyan); }
+.cl-ans.is-on { background: var(--rev-cyan); border-color: var(--rev-cyan); color: #04121c; font-weight: 600; }
+.cl-ans.is-unsure { color: var(--rev-muted); }
+.cl-ans.is-on.is-unsure { color: #04121c; }
+.cl-ans kbd {
+  font: inherit; font-size: var(--fs-xs); min-width: 16px; text-align: center; padding: 0 3px; border-radius: 3px;
+  border: 1px solid currentColor; opacity: .7;
+}
+/* long one-line item titles mustn't widen the docked column */
+#rev-dock-checklist, .cl, .cl-list, .cl-item { min-width: 0; }

@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import access, db
+from .. import signoff as checklist
 from ..auth import current_user
 
 log = logging.getLogger(__name__)
@@ -162,6 +163,15 @@ async def sign_off(session_id: UUID, body: SignOffIn, user: dict = Depends(requi
                                  "order by created_at desc limit 1", session_id)
         if ev is None:
             raise HTTPException(404, "This session hasn't been checked against its rules yet")
+        if body.signed_off and body.via == "queue":
+            # from the Sign-off queue every checklist item needs an answer first (app/signoff.py)
+            try:
+                left = await checklist.unanswered(conn, session_id)
+            except asyncpg.UndefinedTableError:    # checklist tables not created yet: no checklist
+                left = 0
+            if left:
+                raise HTTPException(409, f"{left} checklist item{'s' if left != 1 else ''} still need"
+                                         f"{'' if left != 1 else 's'} an answer before this flight can be signed off")
         if body.signed_off:
             row = await conn.fetchrow("""
                 update flight_evaluations set signed_off_by=$2, signed_off_at=now(), instructor_comment=$3

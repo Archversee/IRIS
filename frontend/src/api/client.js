@@ -209,6 +209,9 @@ export const api = {
   signoffQueue: (params = {}) => req(`/signoff/queue${query(params)}`),
   signoffNext: (after, days) => req(`/signoff/next${query({ after, days })}`),
   signoffCount: () => req("/signoff/count"),
+  // the flight's checklist (made the first time it's opened from the queue), and one answer
+  signoffItems: (id) => req(`/signoff/sessions/${id}/items`),
+  answerItem: (itemId, body) => req(`/signoff/items/${itemId}/answer`, json("POST", body)),
   getRuleStrictness: (userId) => req(`/users/${userId}/rule-strictness`),
   setRuleStrictness: (userId, strictness) => req(`/users/${userId}/rule-strictness`, json("PUT", { strictness })),
 };

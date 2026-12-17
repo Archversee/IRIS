@@ -172,6 +172,13 @@ function FlightRow({ f, status, check, onRunCheck }) {
             {status === "signed_today"
               ? <span className="muted">Signed off by {f.signed_off_by} · {when(f.signed_off_at)}</span>
               : needs.length ? needs.join(" · ") : <span className="muted">no rules broken</span>}
+            {status === "waiting" && f.checklist && (
+              <div className={"so-small " + (f.checklist.to_answer ? "so-todo" : "so-ok")}>
+                Checklist: {f.checklist.to_answer
+                  ? `${f.checklist.items - f.checklist.to_answer} of ${f.checklist.items} answered`
+                  : `all ${f.checklist.items} answered`}
+              </div>
+            )}
           </td>
         </>
       ) : (

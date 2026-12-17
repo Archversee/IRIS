@@ -4,7 +4,7 @@ import { api } from "../../api/client.js";
 import { useAuth } from "../../auth/AuthContext.jsx";
 import IncidentView from "./IncidentView.jsx";
 import { sopApi } from "../../sop/sopApi.js";
-import { QUEUE_DONE_URL, reviewUrl } from "./queue.js";
+import { QUEUE_DONE_URL, SUBMIT_EVENT, reviewUrl } from "./queue.js";
 
 // SOP / handbook rule checks of one session (MAVIS sop/evaluate.py, stored by
 // sop/results.py; instructor verdicts via backend/app/routers/rule_results.py).
@@ -93,7 +93,9 @@ export function RuleChecksChip({ evaluation, missing, onClick }) {
 // queueOpenedAt: set when the flight was opened from the Sign-off queue (Review ?queue=1):
 // when it was opened (ms). Signing off then opens the next waiting flight, and the
 // flight is checked against its rules by itself if it hasn't been yet.
-function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playFrom, flightStartMs, queueOpenedAt = null }) {
+// checklistLeft: in the queue, checklist items still to answer -- signing off waits for 0.
+function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playFrom, flightStartMs, queueOpenedAt = null,
+  checklistLeft = null }) {
   const { user } = useAuth() || {};
   const nav = useNavigate();
   const isInstructor = user && (user.role === "instructor" || user.role === "admin");
@@ -121,6 +123,16 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
       setBusy("");
     }
   };
+  const blocked = inQueue && !!checklistLeft;
+  // Enter in the checklist signs off (Checklist.jsx), once everything is answered
+  const signOffRef = useRef(null);
+  signOffRef.current = () => { if (evaluation && !blocked && !busy) signOff(); };
+  useEffect(() => {
+    if (!inQueue) return undefined;
+    const go = () => signOffRef.current?.();
+    window.addEventListener(SUBMIT_EVENT, go);
+    return () => window.removeEventListener(SUBMIT_EVENT, go);
+  }, [inQueue]);
   const goOn = async () => {
     if (!inQueue) { nav("/sessions"); return; }
     const { next } = await api.signoffNext(sessionId).catch(() => ({ next: null }));
@@ -314,10 +326,11 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
           <textarea rows={3} placeholder="Comment for the trainee (optional)" value={comment}
             onChange={(e) => setComment(e.target.value)} />
           <div className="rc-row">
-            <button className="rc-btn primary" disabled={!!busy} onClick={signOff}
+            <button className="rc-btn primary" disabled={!!busy || blocked} onClick={signOff}
               title={inQueue ? "Save the sign-off and open the next flight waiting for sign-off"
                 : "Save the sign-off and go back to Sessions to review the next flight"}>
               {busy === "Signing…" ? busy
+                : blocked ? `Answer the checklist first (${checklistLeft} left)`
                 : inQueue ? (evaluation.signed_off_at ? "Update sign-off & next ›" : "Sign off & next ›")
                 : evaluation.signed_off_at ? "Update sign-off" : "Sign off results"}
             </button>

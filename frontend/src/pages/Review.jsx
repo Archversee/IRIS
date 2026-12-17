@@ -9,6 +9,7 @@ import ScanPathCard from "../components/session/ScanPathCard.jsx";
 import FlightTelemetryCard from "../components/session/FlightTelemetryCard.jsx";
 import RegionPieCard from "../components/session/RegionPieCard.jsx";
 import RuleChecksPanel, { RuleChecksChip } from "../components/session/RuleChecksPanel.jsx";
+import Checklist from "../components/session/Checklist.jsx";
 import DebriefPanel, { DebriefChip, useDebriefJob } from "../components/session/DebriefPanel.jsx";
 import { PopoutPortal, popOut, putBack, usePopout } from "../components/session/DockPopout.jsx";
 import { reviewUrl } from "../components/session/queue.js";
@@ -36,6 +37,8 @@ export default function Review() {
   const [searchParams] = useSearchParams();
   const inQueue = searchParams.get("queue") === "1" && isInstructor;
   const queue = useQueuePosition(inQueue ? id : null);
+  // checklist items still to answer (null = no checklist / not loaded): sign-off waits for 0
+  const [checklistLeft, setChecklistLeft] = useState(null);
   const { err, summary, flight, flightLoaded, loadProgress, screens, timeline, scanPath, liveState, regionPie } =
     useSessionData({ id, live: false });
   // SOP rule checks, the AI debrief and the incidents sit in a column docked
@@ -121,6 +124,13 @@ export default function Review() {
   popTitleRef.current = popTitle;
   const dockSlots = (
     <>
+      {inQueue && (
+        <div id="rev-dock-checklist" className={"rev-dock__slot" + (flash === "checklist" ? " is-flash" : "")}>
+          <Checklist sessionId={id} flightStartMs={timeline.flightStartMs} seekTo={timeline.seekTo}
+            playFrom={timeline.playFrom} onTogglePlay={timeline.onTogglePlay}
+            onLeft={setChecklistLeft} onRulesChanged={loadRules} />
+        </div>
+      )}
       <div id="rev-dock-debrief" className={"rev-dock__slot" + (flash === "debrief" ? " is-flash" : "")}>
         {/* the Pop out / Pop back button sits on the Debrief pane, so it's clear what moves */}
         <DebriefPanel sessionId={id} popped={!!popout} onPop={onPop} onPutBack={putBack} />
@@ -128,7 +138,7 @@ export default function Review() {
       <div id="rev-dock-rules" className={"rev-dock__slot" + (flash === "rules" ? " is-flash" : "")}>
         <RuleChecksPanel sessionId={id} evaluation={rules.evaluation} missing={rules.missing} reload={loadRules}
           seekTo={timeline.seekTo} playFrom={timeline.playFrom} flightStartMs={timeline.flightStartMs}
-          queueOpenedAt={inQueue ? queue.openedAt : null} />
+          queueOpenedAt={inQueue ? queue.openedAt : null} checklistLeft={inQueue ? checklistLeft : null} />
       </div>
     </>
   );
@@ -156,6 +166,12 @@ export default function Review() {
             <span className="rev-curriculum" title="Grade"><small>Grade</small> {summary.score.grade}</span>
           )}
           {curriculum && <span className="rev-curriculum" title="Curriculum"><small>Curriculum</small> {curriculum}</span>}
+          {inQueue && checklistLeft != null && (
+            <button type="button" className={"rc-chip" + (checklistLeft ? " has-warn" : "")} onClick={() => showDock("checklist")}
+              title="Sign-off checklist: the moments that need your answer">
+              Checklist {checklistLeft ? `${checklistLeft} left` : "✓"}
+            </button>
+          )}
           <RuleChecksChip evaluation={rules.evaluation} missing={rules.missing}
             onClick={() => showDock("rules")} />
           <DebriefChip job={debriefJob} onClick={() => showDock("debrief")} />
@@ -188,11 +204,12 @@ export default function Review() {
                 {curriculum && <span><small>Curriculum</small> {curriculum}</span>}
               </span>
             </header>
-            <div className="rev-dock rev-dock--popout">{dockSlots}</div>
+            <div className={"rev-dock rev-dock--popout" + (inQueue ? " rev-dock--queue" : "")}>{dockSlots}</div>
           </div>
         </PopoutPortal>
       ) : (
-        <aside className="rev-dock" ref={dockRef} aria-label="Debrief and SOP rule checks">
+        <aside className={"rev-dock" + (inQueue ? " rev-dock--queue" : "")} ref={dockRef}
+          aria-label={inQueue ? "Checklist, debrief and SOP rule checks" : "Debrief and SOP rule checks"}>
           <div className="rev-dock__resizer" role="separator" aria-orientation="vertical"
             title="Drag to resize · double-click to reset"
             onPointerDown={startDockDrag} onDoubleClick={() => setDockFrac(null)} />

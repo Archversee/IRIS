@@ -1,0 +1,266 @@
+// The sign-off checklist (docs/SIGNOFF_QUEUE.md §5.2, step 2): on Review opened from the
+// Sign-off queue, the moments that need the instructor's answer before the flight can be
+// signed off. Every item needs an answer ("Couldn't tell" counts); every answer is kept as
+// a label (backend app/signoff.py, app/routers/signoff.py).
+//
+// Keys (not while typing): J / K next / previous item, 1-6 answer the current item,
+// Space play / pause, Enter sign off (once everything is answered).
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../../api/client.js";
+import IncidentView from "./IncidentView.jsx";
+import { SUBMIT_EVENT } from "./queue.js";
+
+const KIND = {
+  data: "Data", focus: "Focus", rule_assess: "To assess", breach: "Breach", callout: "Callout", debrief: "Debrief",
+};
+const VALUE = {
+  pass: "Met", fail: "Not met", not_applicable: "Didn't apply",
+  agree: "Agree, a real breach", not_breach: "Not a breach",
+  useful: "Useful", too_late: "Too late", too_early: "Too early", wrong: "Wrong", too_much: "Too much", unsure: "Couldn't tell",
+  helpful: "Helpful", not_helpful: "Not helpful", noted: "Noted",
+};
+const BREACH_REASON = { sim_glitch: "Sim glitch", asked_for_it: "I asked for it", limit_too_tight: "Limit too tight", other: "Other" };
+const CALLOUT_WHY = {
+  ignored: "no response", late: "the rule broke anyway", burst: "3+ callouts within 30 s",
+  random: "picked at random", few: "",
+};
+const CLIP_BEFORE_S = 10;     // a moment is shown from 10 s before it
+// clicking a checklist button mustn't take the keyboard focus, so J / K / 1-6 / Space / Enter
+// keep working after a mouse click (Tab + Enter on a button still works as usual)
+const keepFocus = (e) => e.preventDefault();
+
+
+function mmss(s) {
+  if (s == null || !isFinite(s)) return "";
+  const t = Math.max(0, Math.round(s));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+}
+
+function titleOf(it) {
+  const c = it.context || {};
+  if (it.kind === "breach") return c.title || "Broken rule";
+  if (it.kind === "rule_assess") return c.title || "Rule";
+  if (it.kind === "callout") return `“${c.message || c.label || c.code}”`;
+  if (it.kind === "debrief") return "The AI debrief";
+  if (it.kind === "data") return c.text;
+  return c.title || c.text || "";
+}
+
+export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, onTogglePlay, onLeft, onRulesChanged }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState("");
+  const [cur, setCur] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [reason, setReason] = useState(null);           // breach: optional reason for "not a breach"
+  const [incident, setIncident] = useState(null);       // {resultId, index}: the ±30 s view
+  const shownAt = useRef(Date.now());                    // when the current item came up (seconds_open)
+  const listRef = useRef(null);
+  const toT = useCallback((epoch) => (flightStartMs ? epoch - flightStartMs / 1000 : 0), [flightStartMs]);
+
+  const load = useCallback(async () => {
+    try {
+      const d = await api.signoffItems(sessionId);
+      setData(d);
+      setErr("");
+      onLeft?.(d.left);
+      // start on the first item still to answer
+      const first = d.items.findIndex((i) => i.answer == null);
+      setCur(first >= 0 ? first : 0);
+    } catch (e) {
+      setErr(e.detail || e.message);
+      onLeft?.(null);
+    }
+  }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [load]);
+
+  const items = data?.items || [];
+  const item = items[cur];
+
+  const select = useCallback((i, { play = false } = {}) => {
+    const it = items[i];
+    if (!it) return;
+    setCur(i);
+    setReason(null);
+    shownAt.current = Date.now();
+    if (it.t != null && flightStartMs) {
+      const at = Math.max(0, toT(it.t) - CLIP_BEFORE_S);
+      if (play) playFrom(at); else seekTo(at);
+    }
+    listRef.current?.querySelector(`[data-item="${it.id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [items, flightStartMs, toT, seekTo, playFrom]);
+
+  const answer = useCallback(async (it, value) => {
+    if (busy || !it) return;
+    setBusy(true);
+    try {
+      const r = await api.answerItem(it.id, {
+        value, reason: value === "not_breach" ? reason : null,
+        seconds_open: Math.round((Date.now() - shownAt.current) / 100) / 10,
+      });
+      const next = items.map((x) => (x.id === it.id ? r.item : x));
+      setData((d) => ({ ...d, items: next, left: r.left, answered: r.answered }));
+      onLeft?.(r.left);
+      if (r.rules_changed) onRulesChanged?.();
+      // on to the next item still to answer (after this one, then from the top)
+      const i = next.findIndex((x, k) => k > cur && x.answer == null);
+      const j = i >= 0 ? i : next.findIndex((x) => x.answer == null);
+      if (j >= 0) select(j);
+      setErr("");
+    } catch (e) {
+      setErr(e.detail || e.message);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, items, cur, reason, select, onLeft, onRulesChanged]);
+
+  // keyboard
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || incident) return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (["input", "textarea", "select"].includes(tag) || e.target?.isContentEditable) return;
+      if (e.key === "j" || e.key === "J") { e.preventDefault(); select(Math.min(items.length - 1, cur + 1)); }
+      else if (e.key === "k" || e.key === "K") { e.preventDefault(); select(Math.max(0, cur - 1)); }
+      else if (e.key === " ") { e.preventDefault(); onTogglePlay?.(); }
+      else if (e.key === "Enter" && tag !== "button") { e.preventDefault(); window.dispatchEvent(new Event(SUBMIT_EVENT)); }
+      else if (/^[1-6]$/.test(e.key) && item) {
+        const v = item.answers[Number(e.key) - 1];
+        if (v) { e.preventDefault(); answer(item, v); }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [items, cur, item, select, answer, onTogglePlay, incident]);
+
+  if (err && !data) return <div className="rc-pane cl"><div className="rc-head"><h2>Checklist</h2></div><div className="rc-err">{err}</div></div>;
+  if (!data) return <div className="rc-pane cl"><div className="rc-head"><h2>Checklist</h2></div><div className="rc-muted">Loading…</div></div>;
+  if (!data.evaluation_id) {
+    return (
+      <div className="rc-pane cl">
+        <div className="rc-head"><h2>Checklist</h2></div>
+        <div className="rc-muted">The checklist is made once the flight has been checked against its rules.</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rc-pane cl" role="region" aria-label="Sign-off checklist">
+      {incident && (
+        <IncidentView resultId={incident.resultId} index={incident.index} onClose={() => setIncident(null)}
+          onWatch={(epoch) => playFrom(Math.max(0, toT(epoch)))} />
+      )}
+      <div className="rc-head">
+        <h2>Checklist</h2>
+        <span className="spacer" />
+        <span className={"cl-count" + (data.left ? "" : " is-done")}>
+          {data.left ? `${data.answered} of ${data.total} answered` : `All ${data.total} answered ✓`}
+        </span>
+      </div>
+      <div className="rc-muted cl-keys">J / K next / previous · 1–6 answer · Space play / pause · Enter sign off</div>
+      {err && <div className="rc-err">{err}</div>}
+      {items.length === 0 && <div className="rc-muted">Nothing needs an answer in this flight.</div>}
+      <ol className="cl-list" ref={listRef}>
+        {items.map((it, i) => (
+          <li key={it.id} data-item={it.id}
+            className={"cl-item is-" + it.kind + (i === cur ? " is-cur" : "") + (it.answer != null ? " is-answered" : "")}>
+            <button type="button" onMouseDown={keepFocus} className="cl-item__head" onClick={() => select(i)} aria-expanded={i === cur}>
+              <span className={"cl-kind is-" + it.kind + (it.reason === "near_miss" ? " is-near" : "")}>
+                {it.kind === "breach" && it.reason === "near_miss" ? "Near miss" : KIND[it.kind]}
+              </span>
+              {it.t != null && <span className="cl-time">{mmss(toT(it.t))}</span>}
+              <span className="cl-item__title">{titleOf(it)}</span>
+              {it.answer != null && <span className="cl-answer">{VALUE[it.answer] || it.answer}</span>}
+            </button>
+            {i === cur && (
+              <div className="cl-item__body">
+                <Detail it={it} />
+                <div className="cl-tools">
+                  {it.t != null && (
+                    <button type="button" onMouseDown={keepFocus} className="rc-linkbtn" onClick={() => playFrom(Math.max(0, toT(it.t) - CLIP_BEFORE_S))}>
+                      ▶ Play from {CLIP_BEFORE_S} s before
+                    </button>
+                  )}
+                  {it.kind === "breach" && it.rule_result_id != null && (
+                    <button type="button" onMouseDown={keepFocus} className="rc-linkbtn"
+                      onClick={() => setIncident({ resultId: it.rule_result_id, index: it.violation_idx })}>
+                      Analyse ±30 s
+                    </button>
+                  )}
+                </div>
+                {it.kind === "breach" && (
+                  <div className="cl-reasons" role="group" aria-label="Why it isn't a breach (optional)">
+                    <span className="rc-muted">If not a breach, why:</span>
+                    {Object.entries(BREACH_REASON).map(([k, label]) => (
+                      <button type="button" onMouseDown={keepFocus} key={k} className={"cl-chip" + (reason === k ? " is-on" : "")}
+                        onClick={() => setReason((r) => (r === k ? null : k))}>{label}</button>
+                    ))}
+                  </div>
+                )}
+                <div className="cl-answers">
+                  {it.answers.map((v, k) => (
+                    <button type="button" onMouseDown={keepFocus} key={v} disabled={busy}
+                      className={"cl-ans" + (it.answer === v ? " is-on" : "") + (v === "unsure" ? " is-unsure" : "")}
+                      onClick={() => answer(it, v)}>
+                      <kbd>{k + 1}</kbd>{VALUE[v] || v}
+                    </button>
+                  ))}
+                </div>
+                {it.answer_reason && <div className="rc-muted">Reason: {BREACH_REASON[it.answer_reason] || it.answer_reason}</div>}
+                {it.answer_note && <div className="rc-muted">{it.answer_note}</div>}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function Detail({ it }) {
+  const c = it.context || {};
+  if (it.kind === "breach") {
+    return (
+      <div className="cl-detail">
+        <div>{c.requirement && <>Rule: {c.requirement} · </>}worst {c.peak_text || "–"}
+          {c.dur_s != null && <> · out for {Math.round(c.dur_s)} s</>}{c.phase && <> · {String(c.phase).toLowerCase().replace(/_/g, " ")}</>}</div>
+        {c.near_miss && c.tolerance != null && (
+          <div className="cl-near">Near miss: {c.past} past the limit, within 10 % of the {c.tolerance} tolerance.
+            The automatic verdict is most likely to be wrong here.</div>
+        )}
+        {c.of > 1 && <div className="rc-muted">One of {c.of} times this rule was broken. All of them “not a breach” makes the rule met.</div>}
+      </div>
+    );
+  }
+  if (it.kind === "rule_assess") {
+    return (
+      <div className="cl-detail">
+        {c.requirement && <div>Rule: {c.requirement}</div>}
+        <div className="rc-muted">{c.not_tested || c.summary || "The flight data couldn't settle this one."}</div>
+      </div>
+    );
+  }
+  if (it.kind === "callout") {
+    const why = (it.reason || "").split(",").map((r) => CALLOUT_WHY[r]).filter(Boolean);
+    return (
+      <div className="cl-detail">
+        <div>
+          Response: {c.reaction_s != null ? `a control input after ${c.reaction_s} s` : "no control input within 10 s"}
+          {" · "}fixed it: {c.helped == null ? "can't tell" : c.helped ? "yes, within 15 s" : "no"}
+        </div>
+        {c.breach_followed && <div className="cl-near">“{c.breach_followed}” was broken soon after.</div>}
+        {why.length > 0 && <div className="rc-muted">Asked because: {why.join(" · ")}</div>}
+      </div>
+    );
+  }
+  if (it.kind === "debrief") {
+    return (
+      <div className="cl-detail">
+        {c.unsupported_numbers?.length
+          ? <div className="cl-near">Numbers it couldn't back up: {c.unsupported_numbers.join(", ")}</div>
+          : <div className="rc-muted">Not rated yet.</div>}
+        <div className="rc-muted">Read it in the Debrief panel; edit it there if needed.</div>
+      </div>
+    );
+  }
+  return null;
+}

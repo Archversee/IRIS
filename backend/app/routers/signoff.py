@@ -7,6 +7,13 @@ an instructor's sign-off, in the order they're reviewed, one after another.
         the flight to open after this one (the same trainee's next flight, then the next trainee)
   GET /signoff/count?days=30
         how many are waiting (the sidebar badge)
+  GET /signoff/sessions/{id}/items
+        the flight's checklist (made the first time; app/signoff.py), with the answers so far
+  POST /signoff/items/{id}/answer
+        {value, reason?, note?, seconds_open?}: answer one item. A rule to assess also sets the
+        rule's verdict (as the SOP panel's Met / Not met does); a breach marked "not a breach"
+        on every one of its moments makes the rule met; a callout rating is kept in
+        callout_ratings; a debrief rating is the debrief's own rating.
 
 Instructors see the flights app/access.py lets them see (their trainees', their
 own and flights with no account); admins see every flight. Signing off itself
@@ -24,11 +31,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
+import asyncpg
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 
 from .. import access, db, mavis_bridge
+from .. import signoff as checklist
 from ..catalog import lesson_title
-from .rule_results import require_instructor
+from .rule_results import _record_account, _who, require_instructor
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/signoff", tags=["signoff"])
@@ -36,7 +46,7 @@ router = APIRouter(prefix="/signoff", tags=["signoff"])
 _SCHEMA_SQL = Path(__file__).resolve().parents[3] / "db" / "schema_signoff.sql"
 DEFAULT_DAYS = 30             # the queue shows flights from the last 30 days; older ones are counted
 REPLAY_SPEED = 4.0            # the estimate assumes the flight is watched at 4x (§5.1)
-SECONDS_PER_ITEM = 15.0       # ... plus this per rule to look at
+SECONDS_PER_ITEM = 15.0       # ... plus this per checklist item (before it's made: per rule broken / to assess)
 
 
 async def ensure_schema() -> None:
@@ -50,8 +60,13 @@ async def ensure_schema() -> None:
         log.exception("signoff: schema not applied -- sign-off still works, without via / review_seconds")
 
 
-def _flights_sql(user: dict) -> str:
+def _flights_sql(user: dict, checklist_tables: bool) -> str:
     name = access.ACCOUNT_NAME
+    # the checklist's size and what's left of it, once it's been made (step 2; app/signoff.py)
+    items = ("""(select count(*) from review_items i where i.evaluation_id = ev.id) as items,
+       (select count(*) from review_items i where i.evaluation_id = ev.id and i.required
+           and not exists (select 1 from review_actions a where a.item_id = i.id)) as to_answer"""
+             if checklist_tables else "null::bigint as items, null::bigint as to_answer")
     # "to assess" = what Review's SOP panel lists under To assess (RuleChecksPanel.jsx groupOf):
     # rules only the instructor can judge, no data, or a conditional rule whose condition never held
     return f"""
@@ -71,7 +86,8 @@ select s.id, s.name, s.lesson_id, s.pilot_name, s.pilot_user_id,
                  where f.session_id = s.id group by title) t) as curricula,
        (select grade from scorecards c where c.session_id = s.id
          order by c.created_at desc, c.id desc limit 1) as grade,
-       t.broken, t.met, t.to_assess, t.times_broken, t.warnings
+       t.broken, t.met, t.to_assess, t.times_broken, t.warnings,
+       {items}
   from sessions s
   left join users u on u.id = s.pilot_user_id
   left join users i on i.id = u.instructor_id
@@ -98,7 +114,8 @@ select s.id, s.name, s.lesson_id, s.pilot_name, s.pilot_user_id,
 def _flight(r: dict, admin: bool) -> dict:
     trainee = r["account_name"] if r["pilot_user_id"] else None
     lesson = ", ".join(r["curricula"] or []) or lesson_title(r["lesson_id"]) or r["name"]
-    n_items = (r["broken"] or 0) + (r["to_assess"] or 0)
+    # the checklist's real size once it's made; before that, a guess from the rule tally
+    n_items = r["items"] if r["items"] else (r["broken"] or 0) + (r["to_assess"] or 0)
     secs = float(r["seconds"]) if r["seconds"] is not None else None
     est = ((secs or 0) / REPLAY_SPEED + SECONDS_PER_ITEM * n_items + 30) / 60
     return {
@@ -115,6 +132,7 @@ def _flight(r: dict, admin: bool) -> dict:
         "tally": {"broken": r["broken"] or 0, "met": r["met"] or 0, "to_assess": r["to_assess"] or 0,
                   "times_broken": r["times_broken"] or 0, "warnings": r["warnings"] or 0},
         "est_minutes": round(est, 1),
+        "checklist": {"items": r["items"], "to_answer": r["to_answer"]} if r["items"] else None,
     }
 
 
@@ -133,7 +151,9 @@ async def _all_flights(user: dict) -> list[dict]:
     admin = user["role"] == "admin"
     try:
         async with db.acquire() as conn:
-            rows = await conn.fetch(_flights_sql(user), user["id"], mavis_bridge.current_session_id() or "")
+            tables = bool(await conn.fetchval("select to_regclass('review_items') is not null "
+                                              "and to_regclass('review_actions') is not null"))
+            rows = await conn.fetch(_flights_sql(user, tables), user["id"], mavis_bridge.current_session_id() or "")
     except Exception as e:      # rule-check tables not created yet
         log.warning("signoff: queue unavailable: %s", e)
         raise HTTPException(503, "The sign-off queue needs the rule-check tables (db/schema_rule_results.sql)")
@@ -222,3 +242,105 @@ async def next_flight(after: UUID, days: int = DEFAULT_DAYS, user: dict = Depend
 async def count(days: int = DEFAULT_DAYS, user: dict = Depends(require_instructor)):
     flights = await _all_flights(user)
     return {"waiting": sum(1 for f in flights if _waiting(f) and _recent(f, days))}
+
+
+# ---------------------------------------------------------------- the checklist (step 2)
+def _missing_tables(e: Exception) -> HTTPException:
+    log.warning("signoff: checklist unavailable: %s", e)
+    return HTTPException(503, "The sign-off checklist tables aren't there yet: restart IRIS (db/schema_signoff.sql)")
+
+
+@router.get("/sessions/{session_id}/items")
+async def items(session_id: UUID, user: dict = Depends(require_instructor)):
+    await access.check(session_id, user)
+    try:
+        async with db.acquire() as conn:
+            ev = await checklist.ensure_items(conn, session_id)
+            rows = await checklist.list_items(conn, ev["id"]) if ev else []
+    except asyncpg.UndefinedTableError as e:
+        raise _missing_tables(e)
+    answered = sum(1 for r in rows if r["answer"] is not None)
+    return {"evaluation_id": str(ev["id"]) if ev else None, "items": rows, "total": len(rows),
+            "answered": answered, "left": sum(1 for r in rows if r["required"] and r["answer"] is None)}
+
+
+class AnswerIn(BaseModel):
+    value: str
+    reason: str | None = None
+    note: str | None = Field(default=None, max_length=1000)
+    seconds_open: float | None = Field(default=None, ge=0, le=86400)
+
+
+@router.post("/items/{item_id}/answer")
+async def answer(item_id: int, body: AnswerIn, user: dict = Depends(require_instructor)):
+    try:
+        async with db.acquire() as conn:
+            it = await conn.fetchrow("select * from review_items where id=$1", item_id)
+    except asyncpg.UndefinedTableError as e:
+        raise _missing_tables(e)
+    if it is None:
+        raise HTTPException(404, "No such checklist item")
+    await access.check(it["session_id"], user)
+    kind = it["kind"]
+    if body.value not in checklist.ANSWERS.get(kind, ()):
+        raise HTTPException(400, f"A {kind} item takes one of: {', '.join(checklist.ANSWERS.get(kind, ()))}")
+    reason = body.reason if kind == "breach" and body.value == "not_breach" else None
+    if reason is not None and reason not in checklist.BREACH_REASONS:
+        raise HTTPException(400, f"reason must be one of {', '.join(checklist.BREACH_REASONS)}")
+    note = (body.note or "").strip() or None
+    rules_changed = False
+    async with db.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                "insert into review_actions (item_id, user_id, action, value, reason, note, seconds_open) "
+                "values ($1,$2,$3,$4,$5,$6,$7)", item_id, user.get("id"), checklist.action_of(kind, body.value),
+                body.value, reason, note, body.seconds_open)
+            if kind == "rule_assess" and it["rule_result_id"] is not None:
+                await conn.execute("update rule_results set instructor_verdict=$2, reviewed_by=$3, reviewed_at=now() "
+                                   "where id=$1", it["rule_result_id"], body.value, _who(user))
+                rules_changed = True
+            elif kind == "breach" and it["rule_result_id"] is not None:
+                rules_changed = await _sync_breach_verdict(conn, it["rule_result_id"], it["evaluation_id"], user)
+            elif kind == "callout" and it["coaching_event_id"] is not None:
+                await conn.execute(
+                    "insert into callout_ratings (coaching_event_id, rating, note, rated_by_id, rated_at, item_id) "
+                    "values ($1,$2,$3,$4,now(),$5) on conflict (coaching_event_id) do update set rating=excluded.rating, "
+                    "note=excluded.note, rated_by_id=excluded.rated_by_id, rated_at=now(), item_id=excluded.item_id",
+                    it["coaching_event_id"], body.value, note, user.get("id"), item_id)
+            elif kind == "debrief" and it["summary_id"] is not None:
+                await conn.execute("update flight_summaries set rating=$2, rated_by=$3, rated_at=now() where id=$1",
+                                   it["summary_id"], body.value, _who(user))
+        if rules_changed and it["rule_result_id"] is not None:
+            await _record_account(conn, "rule_results", "reviewed_by_id", it["rule_result_id"], user.get("id"))
+        rows = await checklist.list_items(conn, it["evaluation_id"])
+    item = next((r for r in rows if r["id"] == item_id), None)
+    return {"item": item, "rules_changed": rules_changed,
+            "answered": sum(1 for r in rows if r["answer"] is not None),
+            "left": sum(1 for r in rows if r["required"] and r["answer"] is None)}
+
+
+NOT_BREACH_NOTE = "Checklist: not a breach"
+
+
+async def _sync_breach_verdict(conn, result_id: int, evaluation_id, user: dict) -> bool:
+    """A rule is met once the instructor has marked EVERY one of its breaches "not a breach"
+    in the checklist (it was a sim glitch, they asked for it...). Marking one back as a real
+    breach undoes that -- only if the checklist set it, never an override made in the SOP panel.
+    -> whether the rule's verdict changed."""
+    r = await conn.fetchrow("select violations, instructor_verdict, instructor_note from rule_results where id=$1",
+                            result_id)
+    n = len(checklist._j(r["violations"]) or [])
+    answers = await conn.fetch(
+        "select i.violation_idx, a.value from review_items i join lateral (select value from review_actions "
+        "where item_id=i.id order by at desc, id desc limit 1) a on true "
+        "where i.evaluation_id=$1 and i.rule_result_id=$2 and i.kind='breach'", evaluation_id, result_id)
+    cleared = {a["violation_idx"] for a in answers if a["value"] == "not_breach"}
+    if n and len(cleared) == n and r["instructor_verdict"] is None:
+        await conn.execute("update rule_results set instructor_verdict='pass', instructor_note=$2, reviewed_by=$3, "
+                           "reviewed_at=now() where id=$1", result_id, NOT_BREACH_NOTE, _who(user))
+        return True
+    if len(cleared) < n and r["instructor_verdict"] == "pass" and (r["instructor_note"] or "") == NOT_BREACH_NOTE:
+        await conn.execute("update rule_results set instructor_verdict=null, instructor_note=null, reviewed_by=$2, "
+                           "reviewed_at=now() where id=$1", result_id, _who(user))
+        return True
+    return False

@@ -1,6 +1,6 @@
 # Sign-off queue: design
 
-**Status:** step 1 built (§10); the rest is design. Follows `docs/ML_DATA_FORMAT.md` (§10) and the school / provenance columns in `db/schema_schools.sql`.
+**Status:** steps 1 and 2 built (§10, §12); the rest is design. Follows `docs/ML_DATA_FORMAT.md` (§10) and the school / provenance columns in `db/schema_schools.sql`.
 
 **Decisions so far** (from the instructor's side):
 
@@ -308,7 +308,7 @@ Every model-picked item keeps `picked_by = 'model'` and `model_version`, and the
 | Step | What | Size |
 |---|---|---|
 | 1 | Queue page (list, grouping, admin view, badge, Run check), queue bar on Review, **sign off opens the next flight**, `signed_off_via` / `review_seconds` | M · **Done**: `db/schema_signoff.sql`, `backend/app/routers/signoff.py`, `frontend/src/pages/SignOff.jsx`, queue mode in `Review.jsx` / `RuleChecksPanel.jsx` |
-| 2 | Checklist: items, answers, required before sign-off, `review_items` / `review_actions` / `callout_ratings`, keyboard | L |
+| 2 | Checklist: items, answers, required before sign-off, `review_items` / `review_actions` / `callout_ratings`, keyboard | L · **Done**: `backend/app/signoff.py` (+ `signoff_selftest.py`), checklist endpoints in `routers/signoff.py`, `frontend/src/components/session/Checklist.jsx` (§12) |
 | 3 | Guided replay: whole-flight strip, speed, pause at items, `review_views` / `seen_share` | M |
 | 4 | Focus goals: set at sign-off; streak checked at each sign-off; "Your focus" card on Progress, focus line on Review, result in the checklist | M (IRIS only; MAVIS unchanged) |
 | 5 | Sign-off stats card on Progress | S |
@@ -318,3 +318,18 @@ Step 1 on its own makes the daily sign-off quicker to get through. Step 2 is whe
 ## 11. Open questions
 
 None. All settled (see the decisions table at the top).
+
+## 12. As built: step 2 (the checklist)
+
+What the code does, including the choices made while building it:
+
+- **Where:** a **Checklist** pane at the top of Review's docked column, only when the flight is opened from the queue (`?queue=1`). A title-bar chip shows how many are left and jumps to it. Opened from Sessions, Review is unchanged.
+- **When it's made:** the first time the checklist is opened (or the queue sign-off checks it), for the flight's latest rule check, and stored. Later opens only add a debrief written since (Review starts writing the debrief when a flight is opened, often after the checklist exists). A re-run rule check gets a new checklist; answers to the same moments are copied across with the note *"carried over from the earlier rule check"*. MAVIS already keeps the instructor's rule verdicts on a re-check.
+- **Near miss:** for a band rule, 10 % of the tolerance on the side that was crossed (× the strictness's `tol_mult`, as MAVIS checks it). A limit rule (*at most 85 kt*) has no tolerance of its own, so `LIMIT_TOLERANCE` in `app/signoff.py` stands in for one (10 kt, 100 ft, 200 fpm, 5°, …): 10 % of that is the near-miss margin. **Instructors should check these values.**
+- **Breaches are per moment:** a warning rule broken 3 times gives 3 items. The rule-level verdict follows the answers: once **every** breach of a rule is marked *not a breach*, the rule becomes met (`instructor_note` = "Checklist: not a breach"). Marking one back as a real breach undoes that, but never an override made by hand in the SOP panel.
+- **Callouts:** MAVIS's spoken correction lines with a code (`who = 'instructor'`, not `info`), as the Progress page counts them. *Late* = a breach of what the callout was about started within 15 s after it (any breach when that can't be told). *Burst* = 3 or more within 30 s. The 2 random picks are seeded by the session, so they're the same every time the checklist is made.
+- **Answers:** a rule to assess sets the rule's verdict (as Met / Not met / Didn't apply in the SOP panel); a callout answer is also written to `callout_ratings` (the latest wins); a debrief answer is the debrief's own rating. Every answer is kept in `review_actions` with how long the item was open.
+- **Sign-off:** from the queue, refused (409) while any item is unanswered; the button says how many are left. **Enter** signs off once everything is answered.
+- **Keys:** J / K, 1–6, Space, Enter. Mouse clicks on checklist buttons don't take the keyboard focus, so the keys keep working after a click. In a popped-out dock window the keys don't work (they listen on the main window): click in the main window first.
+- **The queue page** shows "Checklist: 3 of 15 answered" for flights whose checklist exists, and uses its real size for the time estimate.
+- **Self-test:** `python -m app.signoff_selftest` (from `backend/`).
