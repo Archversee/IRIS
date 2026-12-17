@@ -130,9 +130,10 @@ export default function Review() {
     <Checklist sessionId={id} flightStartMs={timeline.flightStartMs} seekTo={timeline.seekTo}
       playFrom={timeline.playFrom} onTogglePlay={togglePlay} popoutWin={popout}
       onLeft={setChecklistLeft} onRulesChanged={loadRules} onItems={setItems} focusId={focusId}
-      replaying={replay.stopAt && (timeline.playing || replay.status?.kind === "waiting")} onPlayItem={replay.playItem} />
+      replaying={replay.stopAt && (timeline.playing || ["waiting", "viewed"].includes(replay.status?.kind))} onPlayItem={replay.playItem}
+      onAnswered={replay.answered} />
   ) : null), [inQueue, id, timeline.flightStartMs, timeline.seekTo, timeline.playFrom, togglePlay, popout, loadRules, focusId,
-    replay.stopAt, timeline.playing, replay.status?.kind, replay.playItem]);
+    replay.stopAt, timeline.playing, replay.status?.kind, replay.playItem, replay.answered]);
 
   if (err) return <div className="rev-error">Couldn't load this session.<br />{err}</div>;
   if (!summary || !flightLoaded)

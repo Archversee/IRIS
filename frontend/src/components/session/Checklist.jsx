@@ -53,10 +53,11 @@ function titleOf(it) {
 // popoutWin: Review's dock popped out to its own window (DockPopout.jsx): the keys work there too.
 // onItems: the items, every time they change (the guided replay and its strip use them).
 // focusId: the guided replay reached this item: make it the current one (the video's already there).
+// onAnswered: an item was rated (the replay moves on from it).
 // replaying: stopping at items is driving the video (playing, or paused for this answer):
 // moving on to the next item after an answer doesn't move it.
 export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, onTogglePlay, onLeft, onRulesChanged,
-  popoutWin = null, onItems, focusId = null, replaying = false, onPlayItem = null }) {
+  popoutWin = null, onItems, focusId = null, replaying = false, onPlayItem = null, onAnswered = null }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
   const [cur, setCur] = useState(0);
@@ -118,6 +119,7 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
       });
       const next = items.map((x) => (x.id === it.id ? r.item : x));
       setData((d) => ({ ...d, items: next, left: r.left, answered: r.answered }));
+      onAnswered?.(it);          // the replay moves on from it too (useGuidedReplay.js)
       onLeft?.(r.left);
       if (r.rules_changed) onRulesChanged?.();
       // on to the next item still to answer (after this one, then from the top)
@@ -130,7 +132,7 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
     } finally {
       setBusy(false);
     }
-  }, [busy, items, cur, reason, select, onLeft, onRulesChanged, replaying]);
+  }, [busy, items, cur, reason, select, onLeft, onRulesChanged, replaying, onAnswered]);
 
   // keyboard
   useEffect(() => {

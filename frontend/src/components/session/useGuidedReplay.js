@@ -39,6 +39,12 @@ export function useGuidedReplay({ items, timeline, toT, onFocus, enabled }) {
   const cruise = useRef(null);                     // the speed to go back to after it
   const t = useRef({});
   t.current = timeline;
+  const statusRef = useRef(null);
+  statusRef.current = status;
+  // Once an item's been picked or rated, it only stops at items from there on: an earlier one still
+  // to answer whose moment overlaps (a callout cut off by the one just rated, say) isn't gone back
+  // to. Going back before it by hand (or "Replay whole flight") lifts that.
+  const floor = useRef(-Infinity);
   const active = enabled && stopAt;
 
   const play = () => { if (!t.current.playing) t.current.onTogglePlay(); };
@@ -65,6 +71,7 @@ export function useGuidedReplay({ items, timeline, toT, onFocus, enabled }) {
   const start = useCallback(() => {
     target.current = null;
     cruise.current = null;
+    floor.current = -Infinity;
     seekTo(0);
     if (t.current.speed <= 1) t.current.setSpeed(DEFAULT_REPLAY_SPEED);
     setStatus(null);
@@ -78,6 +85,7 @@ export function useGuidedReplay({ items, timeline, toT, onFocus, enabled }) {
     cruise.current = null;
     if (t.current.speed <= 1) t.current.setSpeed(DEFAULT_REPLAY_SPEED);
     target.current = { id: it.id, rel, end: rel + momentAfter(it), item: it, slowAt: rel, picked: true };
+    floor.current = rel;
     setStatus({ kind: "cruise" });
     t.current.playFrom(Math.max(0, rel - before));
   }, [toT]);
@@ -92,8 +100,9 @@ export function useGuidedReplay({ items, timeline, toT, onFocus, enabled }) {
       setStatus({ kind: "done" });
       return;
     }
-    // answered while slowed down for it: carry on at speed (an item picked in the checklist plays
-    // through its moment whatever: it was asked for)
+    if (curT < floor.current - SLOW_BEFORE_S - 1) floor.current = -Infinity;      // went back before it
+    // answered while slowed down for it (rated by key or click, see answered()): carry on at speed.
+    // (An already answered item picked in the checklist to look at again plays through its moment.)
     if (target.current && !target.current.picked && !pending.some((p) => p.it.id === target.current.id)) {
       target.current = null;
       resumeSpeed();
@@ -125,7 +134,7 @@ export function useGuidedReplay({ items, timeline, toT, onFocus, enabled }) {
       return;
     }
     if (tg) return;
-    const next = pending.find((p) => p.end > curT);
+    const next = pending.find((p) => p.end > curT && p.rel >= floor.current);
     if (next && curT >= next.rel - SLOW_BEFORE_S) {
       if (cruise.current == null) cruise.current = t.current.speed;
       if (t.current.speed !== 1) t.current.setSpeed(1);
@@ -138,20 +147,26 @@ export function useGuidedReplay({ items, timeline, toT, onFocus, enabled }) {
     }
   }, [curT, active, playing, totalT, pending, onFocus]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // waiting for an answer: once it's given, carry on (at the speed it was going before)
-  const waitingId = status?.kind === "waiting" ? status.item.id : null;
-  useEffect(() => {
-    if (!active || waitingId == null) return;
-    if (!pending.some((p) => p.it.id === waitingId)) {
-      resumeSpeed();
-      setStatus({ kind: "cruise" });
-      play();
-    }
-  }, [active, waitingId, pending]); // eslint-disable-line react-hooks/exhaustive-deps
+  // An item was rated in the checklist (key or click). If it's the one the video is on -- slowed
+  // down for it, playing its moment, or paused waiting for (or after) it -- that item's done: on to
+  // the next one at the speed it was going before, as the checklist has moved on too. (Rating it
+  // during its moment used to leave the video playing it to the end and pausing on it.)
+  const answered = useCallback((it) => {
+    if (!active) return;
+    const st = statusRef.current;
+    const onIt = target.current?.id === it.id
+      || ((st?.kind === "waiting" || st?.kind === "viewed") && st.item?.id === it.id);
+    if (!onIt) return;
+    if (it.t != null) floor.current = Math.max(floor.current, toT(it.t) + 0.01);
+    target.current = null;
+    resumeSpeed();
+    setStatus({ kind: "cruise" });
+    play();
+  }, [active, toT]); // eslint-disable-line react-hooks/exhaustive-deps
   // played on without answering: carry on, the item stays to answer
   useEffect(() => {
     if (active && playing && ["waiting", "viewed", "done"].includes(status?.kind)) setStatus({ kind: "cruise" });
   }, [active, playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { stopAt, setStopAt, start, playItem: active ? playItem : null, status: active ? status : null, speed, playing };
+  return { stopAt, setStopAt, start, playItem: active ? playItem : null, answered, status: active ? status : null, speed, playing };
 }
