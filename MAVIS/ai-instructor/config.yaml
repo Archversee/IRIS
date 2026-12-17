@@ -1,12 +1,13 @@
 # AI Flight Instructor - main configuration
 sim:
-  adapter: msfs          # mock | msfs | replay - overridden by: python main.py --sim <adapter>
+  adapter: p3d           # mock | msfs | p3d | replay - overridden by: python main.py --sim <adapter>
   replay:                  # --sim replay: play a logged flight back as live telemetry.
                            # To test a new flight, overwrite these two files - nothing else changes:
     file: data/recordings/replay/flight.csv   # the logger's CSV export
     video: videos/replay.mp4                  # screen recording of the same flight (under web.media_dir);
                                               # prepared for the browser automatically on first start
     # session: <session_id> # pick one flight when the CSV holds several
+  # p3d_sdk: "C:/Program Files/Lockheed Martin/Prepar3D v6 SDK 6.1.10.31609"   # p3d only; auto-found if omitted
   host: 127.0.0.1       # SIM PC's LAN IP (app runs on the laptop). Use 127.0.0.1 if same PC
   port: 500
   tick_hz: 10              # telemetry poll rate
@@ -19,14 +20,16 @@ sim:
   weather:
     method: theme          # none | theme | event | simvar
     presets:               # canonical name -> trigger (theme, or event/value, or var/value)
-      clear:  { theme: "Clear Skies" }
-      cloudy: { theme: "Overcast" }
-      rain:   { theme: "Rain" }
-      storm:  { theme: "Storm" }
-      fog:    { theme: "Fog" }
-      snow:   { theme: "Snow" }
+      # Prepar3D v6 theme names (its Weather/themes/*.wx files). For MSFS use:
+      #   Clear Skies / Overcast / Rain / Storm / Fog / Snow
+      clear:  { theme: "Fair Weather" }
+      cloudy: { theme: "Cold Fronts" }
+      rain:   { theme: "Gray and Rainy" }
+      storm:  { theme: "Major Thunderstorm" }
+      fog:    { theme: "Fogged In" }
+      snow:   { theme: "Heavy Snows" }
 
-aircraft_profile: profiles/aircraft/c172sp_g1000.yaml
+aircraft_profile: profiles/aircraft/f22_raptor_p3d.yaml   # c172sp_g1000.yaml for MSFS / a P3D with the C172
 lesson: lessons/basic08_pattern.yaml
 
 input:

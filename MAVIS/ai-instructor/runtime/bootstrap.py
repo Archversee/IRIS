@@ -36,6 +36,10 @@ def make_adapter(cfg, lesson):
         from adapters.sim_msfs import MSFSAdapter
         return MSFSAdapter(cfg["sim"]["host"], cfg["sim"]["port"],
                            weather=cfg["sim"].get("weather"))
+    if kind == "p3d":
+        from adapters.sim_p3d import P3DAdapter
+        return P3DAdapter(cfg["sim"]["host"], cfg["sim"]["port"],
+                          weather=cfg["sim"].get("weather"), sdk=cfg["sim"].get("p3d_sdk"))
     if kind == "replay":
         from adapters.sim_replay import ReplayAdapter
         rp = cfg["sim"].get("replay") or {}

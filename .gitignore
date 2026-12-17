@@ -29,3 +29,6 @@ MAVIS/ai-instructor/data/sop/
 # count of sentences MAVIS has spoken without one -- both local
 frontend/public/media/avatar/lines/
 MAVIS/ai-instructor/data/avatar_lines/
+
+# built P3D SimConnect bridge (compiled from adapters/p3d_bridge/P3DBridge.cs on first use)
+MAVIS/ai-instructor/adapters/p3d_bridge/bin/
