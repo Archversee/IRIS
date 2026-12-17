@@ -6,13 +6,17 @@ A line of several sentences is made and played a sentence at a time: the
 tablet starts on the first while the next is being made. Lines said before
 (scripted callouts: "Turn base now") come from a cache, with no synthesis.
 
-What the tablet gets: state["audio"] = {gen, clips: [{seq, url, video?}, ...], seq, url}.
+What the tablet gets: state["audio"] = {gen, clips: [{seq, url, video?, phase?}, ...], seq, url}.
 A sentence with a pre-made lip-sync clip (voice/lipsync.py) plays that clip's
 WAV, and its entry carries `video`: the avatar saying it, which the tablet
 plays in the avatar box locked to the audio. With live lip-sync on
 (voice/lipsync_live.py: MuseTalk running beside MAVIS), every other sentence
 gets its `video` made as it is said; a sentence whose video isn't ready in
 time goes out without one, and the tablet shows its talking loop.
+Pose continuity: the avatar's loop is 400 frames (its first 8 s forward then back),
+and each `video` begins on a chosen frame of it, its `phase`: the frame where the
+sentence before ended, or where the tablet's idle loop will have got to by then, so
+the head doesn't jump at the start of a sentence (see `pose` below).
 It plays every clip it hasn't played yet, in order, one after the other (so a
 sentence is never cut off by the next one arriving, however late the tablet
 hears about it); gen changes only when stop_speech() cuts MAVIS off, and then
@@ -90,10 +94,34 @@ def build_speech(rt):
         rt.state["audio"] = {"gen": rt.speak_gen["n"], "clips": clips,
                              **({"seq": clips[-1]["seq"], "url": clips[-1]["url"]} if clips else {})}
 
-    def publish(url: str, until: float, video: str | None = None) -> None:
+    def publish(url: str, until: float, video: str | None = None, phase: int | None = None) -> None:
         tts_seq["n"] += 1
         set_clips(current_clips(rt.loop.time())
-                  + [{"seq": tts_seq["n"], "url": url, "until": until, **({"video": video} if video else {})}])
+                  + [{"seq": tts_seq["n"], "url": url, "until": until,
+                      **({"video": video} if video else {}), **({"phase": phase} if video and phase is not None else {})}])
+
+    # ---- the avatar's pose, so a sentence's video starts where the picture already is ----
+    # pose = the frame of the 400-frame loop the avatar is on at time t (loop clock): where the
+    # last published clip ends. The tablet holds that last frame HOLD_S, then its idle loop
+    # (the same 400 frames) carries on from it in real time -- so the pose at any later time is known.
+    FPS, LOOP = LiveLipsync.FPS, LiveLipsync.LOOP_FRAMES
+    HOLD_S = 1.2           # = AvatarBox's HOLD_MS: then its idle loop carries on from the clip's last frame
+    POSE_TOL = 12          # a clip already made is reused if its start is within this many frames (0.5 s)
+    RENDER_EST = (0.35, 0.3)   # a render takes about 0.35 x the speech + 0.3 s
+    pose: dict = {"p": None, "t": 0.0}
+    clips_made: dict[Path, list[dict]] = {}    # wav -> its videos made so far: {start, end, frames, mp4, flex}
+
+    def pose_at(t: float) -> int:
+        if pose["p"] is None:
+            return 0
+        return (pose["p"] + int(max(0.0, t - pose["t"] - HOLD_S) * FPS)) % LOOP
+
+    def pose_dist(a: int, b: int) -> int:
+        d = abs(a - b) % LOOP
+        return min(d, LOOP - d)
+
+    def set_pose(frame: int, t: float) -> None:
+        pose["p"], pose["t"] = frame % LOOP, t
 
     making: dict[str, asyncio.Future] = {}     # text -> its synthesis in progress (prewarm or a line)
 
@@ -113,6 +141,8 @@ def build_speech(rt):
             _, old = said.popitem(last=False)
             old.unlink(missing_ok=True)
             old.with_suffix(".mp4").unlink(missing_ok=True)
+            for v in clips_made.pop(old, []):
+                Path(v["mp4"]).unlink(missing_ok=True)
         return wav
 
     async def make_wav(text: str) -> Path | None:
@@ -126,27 +156,52 @@ def build_speech(rt):
             fut.add_done_callback(lambda _f, t=text: making.pop(t, None))
         return await asyncio.shield(fut)    # a cut-off line doesn't cancel a clip a prewarm also wants
 
-    async def live_video(wav: Path, wait: bool = True) -> Path | None:
-        """The avatar saying this WAV (MuseTalk, made once and kept beside it), or
-        None if live lip-sync is off / not up yet / too slow: waits at most
-        live.max_wait_s, and a video that comes later is kept for next time."""
+    async def live_video(wav: Path, wait: bool = True, t_play: float | None = None,
+                         urgent: bool = False) -> dict | None:
+        """The avatar saying this WAV (MuseTalk) as {start, end, frames, mp4}, or None if live
+        lip-sync is off / not up yet / too slow: waits at most live.max_wait_s, and a video that
+        comes later is kept for next time.
+
+        t_play: when the tablet will start on it (loop clock), or None (made ahead, e.g. the
+        briefing: it begins on frame 0 and is reused whatever the pose then). The video begins
+        on the frame the avatar will be on at t_play. One made earlier is reused if it begins
+        close enough to that (or it's an urgent call, which must not wait for a new one);
+        otherwise the sentence is made again from the right frame."""
         if not live or not live.ready:
             return None
-        mp4 = wav.with_suffix(".mp4")
-        if mp4.exists():
-            return mp4
+        want = pose_at(t_play) if t_play is not None else None
+        for v in sorted(clips_made.get(wav, []), key=lambda v: 0 if want is None else pose_dist(v["start"], want)):
+            if want is None or urgent or v.get("flex") or pose_dist(v["start"], want) <= POSE_TOL:
+                return v
+            break
         fut = rendering.get(wav)
         if fut is None:
-            fut = rendering[wav] = asyncio.ensure_future(rt.loop.run_in_executor(live_pool, live.render, wav, mp4))
-            fut.add_done_callback(lambda _f, w=wav: rendering.pop(w, None))
+            start = want or 0
+            mp4 = wav.with_suffix(".mp4") if not clips_made.get(wav) else wav.with_name(f"{wav.stem}_p{start}.mp4")
+
+            def made(f, w=wav):
+                rendering.pop(w, None)
+                res = None if f.cancelled() or f.exception() is not None else f.result()
+                if res:
+                    clips_made.setdefault(w, []).append(res)
+
+            def work(w=wav, m=mp4, st=start, flex=want is None):
+                res = live.render(w, m, st)                 # (runs on the render thread)
+                if not res:
+                    return None
+                return {"start": st, "end": res.get("end", st), "frames": res.get("frames", 0),
+                        "mp4": m, "flex": flex}
+
+            fut = rendering[wav] = asyncio.ensure_future(rt.loop.run_in_executor(live_pool, work))
+            fut.add_done_callback(made)
         if not wait:
             return None
         try:
-            ok = await asyncio.wait_for(asyncio.shield(fut), timeout=live.max_wait_s)
+            res = await asyncio.wait_for(asyncio.shield(fut), timeout=live.max_wait_s)
         except asyncio.TimeoutError:
             log.info("live lip-sync too slow for %s: sent without video", wav.name)
             return None
-        return mp4 if ok else None
+        return res or None
 
     def prewarm_speech(texts: list[str]) -> None:
         """Make these lines now (e.g. the briefing, while the intro video plays), so
@@ -172,6 +227,15 @@ def build_speech(rt):
 
     TTS_WAIT_S = 10.0         # how long the first line waits for a voice engine still loading
     tts_wait = {"gave_up": False}
+
+    def urgent() -> bool:
+        """The line being spoken is a timing-critical or safety call: it can't wait for a new video."""
+        try:
+            from coach.llm_coach import RANK_URGENT
+            r = getattr(getattr(rt, "coach", None), "_speaking_rank", None)
+            return r is not None and r >= RANK_URGENT
+        except Exception:
+            return False
 
     async def speak(text: str):
         if rt.state.get("muted"):
@@ -224,16 +288,25 @@ def build_speech(rt):
                         log.warning("TTS synth failed. No audio: %s", part[:80])
                         done_at = max(done_at, rt.loop.time()) + min(6.0, 0.4 + len(part) / 15)  # console mode
                         continue
-                    mp4 = await live_video(wav)      # (None at once when live lip-sync is off)
+                    dur = _wav_seconds(wav)
+                    # when the tablet will start on it: after the sentence before, or once this one is made
+                    t_play = max(done_at, rt.loop.time() + RENDER_EST[0] * dur + RENDER_EST[1])
+                    clip = await live_video(wav, t_play=t_play, urgent=urgent())      # (None at once when live lip-sync is off)
                     if gen != rt.speak_gen["n"]:
                         return
-                    dur = _wav_seconds(wav)
+                    mp4 = clip["mp4"] if clip else None
                     if i == 0:
                         log.info("TTS -> tablet %s (%.1fs audio, ready after %.2fs%s%s)", wav.name, dur,
                                  rt.loop.time() - t0, f", {len(parts)} parts" if len(parts) > 1 else "",
                                  ", lip-synced" if mp4 else "")
-                    done_at = max(done_at, rt.loop.time()) + dur
-                    publish(f"/tts/{wav.name}", done_at, video=f"/tts/{mp4.name}" if mp4 else None)
+                    t_start = max(done_at, rt.loop.time())
+                    done_at = t_start + dur
+                    if clip:                         # the avatar ends where this video ends
+                        set_pose(clip["end"], t_start + clip["frames"] / FPS)
+                    elif live and live.ready:        # no video: its pose moves on all the same
+                        set_pose(pose_at(t_start) + int(dur * FPS), done_at)
+                    publish(f"/tts/{wav.name}", done_at, video=f"/tts/{mp4.name}" if mp4 else None,
+                            phase=clip["start"] if clip else None)
                 # wait until the tablet has said it all, unless stop_speech() cuts it off: the
                 # coach's next line (and its "is something more urgent waiting" check) comes after
                 end = done_at + LAG_S

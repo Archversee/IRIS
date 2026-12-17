@@ -20,17 +20,19 @@ import { useFace } from "../voice/faceSync.js";
 const TALK_VIDEO = "/media/avatar/intro.mp4";
 const SEEK_IF_OFF_S = 0.25;    // further apart than this: jump the video to the audio
 const NUDGE_RATE = 0.5;        // closer: speed the video up / slow it down to catch up
-// The clips are drawn on the first CLIP_SOURCE_S of idle.mp4, played forward then
-// backward over and over (MAVIS tools/musetalk_batch.py --source-seconds, at
-// CLIP_FPS). Where a clip stops, the idle loop picks up on the same frame.
-const CLIP_SOURCE_S = 8;
+// The clips are drawn on a 400-frame loop: the first 8 s of idle.mp4 played forward
+// then backward (MuseTalk's avatar, 25 fps). The idle loop is that same loop
+// (idle_cycle.mp4, made from idle.mp4), so a frame number means the same pose in both:
+// a clip begins on frame `phase` (MAVIS picks it: where the last sentence ended, or where
+// the idle loop will have got to), and where a clip stops the idle loop picks up on the same frame.
+const IDLE_VIDEO = "/media/avatar/idle_cycle.mp4";
+const IDLE_FALLBACK = "/media/avatar/idle.mp4";   // if idle_cycle.mp4 is missing (MAVIS tools/make_idle_cycle.py makes it)
+const LOOP_FRAMES = 400;
 const CLIP_FPS = 25;
 
-// idle.mp4's time showing the same frame as `t` seconds into a clip
-function idleTimeAt(t) {
-  const n = Math.round(CLIP_SOURCE_S * CLIP_FPS);
-  const i = Math.floor(t * CLIP_FPS) % (2 * n);
-  return (i < n ? i : 2 * n - 1 - i) / CLIP_FPS;
+// idle_cycle.mp4's time showing the same frame as `t` seconds into a clip that began on frame `phase`
+function idleTimeAt(t, phase = 0) {
+  return ((phase + Math.floor(t * CLIP_FPS)) % LOOP_FRAMES) / CLIP_FPS;
 }
 
 const HOLD_MS = 1200;          // after the last sentence: stay "talking" this long, so a gap between sentences never shows idle
@@ -40,8 +42,10 @@ export default function AvatarBox({ speaking }) {
   const talkRef = useRef(null);
   const clipRefs = [useRef(null), useRef(null)];   // two clip players, used in turn: the old clip stays up until the new one plays
   const frontRef = useRef(0);
+  const phaseRef = useRef(0);                   // the loop frame the front clip began on
   const holdTimer = useRef(0);
   const [broken, setBroken] = useState(false);
+  const [idleSrc, setIdleSrc] = useState(IDLE_VIDEO);
   const [hold, setHold] = useState(false);          // the face layers are up (a sentence is playing, or just was)
   const [shown, setShown] = useState(null);         // what the layers show: "talk" loop, a lip-sync "clip", or nothing yet
   const [front, setFront] = useState(0);
@@ -69,7 +73,7 @@ export default function AvatarBox({ speaking }) {
     holdTimer.current = setTimeout(() => {
       const idle = videoRef.current;
       const v = clipRefs[frontRef.current].current;
-      if (shownRef.current === "clip" && idle && v) idle.currentTime = idleTimeAt(v.currentTime);
+      if (shownRef.current === "clip" && idle && v) idle.currentTime = idleTimeAt(v.currentTime, phaseRef.current);
       holdRef.current = false;
       setHold(false);
     }, HOLD_MS);
@@ -93,6 +97,7 @@ export default function AvatarBox({ speaking }) {
     const v = clipRefs[next].current;
     if (!v) return;
     const a = face.audio;
+    const phase0 = face.phase ?? 0;
     let raf = 0;
     v.src = clip;
     v.currentTime = 0;
@@ -109,6 +114,7 @@ export default function AvatarBox({ speaking }) {
     const shownNow = () => {                           // the new clip is on screen: swap, old one goes underneath
       clipRefs[frontRef.current].current?.pause();
       frontRef.current = next;
+      phaseRef.current = phase0;
       setFront(next);
       show("clip");
     };
@@ -132,11 +138,11 @@ export default function AvatarBox({ speaking }) {
         <>
           <video
             ref={videoRef}
-            src={mediaUrl("/media/avatar/idle.mp4")}
+            src={mediaUrl(idleSrc)}
             loop
             muted
             playsInline
-            onError={() => setBroken(true)}
+            onError={() => (idleSrc === IDLE_VIDEO ? setIdleSrc(IDLE_FALLBACK) : setBroken(true))}
           />
           <div className={"mavis-avatar__faces" + (hold ? " is-on" : "")}>
             <video

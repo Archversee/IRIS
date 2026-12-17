@@ -315,15 +315,30 @@ What it does, in order (the same steps by hand, plus troubleshooting, are in
 5. Adds a small `xtcocotools` stand-in that mmpose needs to load.
 6. Downloads the models from Hugging Face, about 4 GB, into `MuseTalk\models`.
 7. Prepares the avatar once (`tools/musetalk_batch.py --prepare-only` on
-   `frontend/public/media/avatar/idle.mp4`). If the avatar video ever changes, run this
-   again with `--redo-avatar`.
+   `frontend/public/media/avatar/idle.mp4`) and makes the avatar's idle loop,
+   `frontend/public/media/avatar/idle_cycle.mp4` (`tools/make_idle_cycle.py`: the first 8 s of
+   `idle.mp4` forward then backward, the same 400 frames the lip-sync clips are drawn on).
+   If the avatar video ever changes, run both again (`--redo-avatar` for the first).
 8. Points `config.yaml` at it (§5): `avatar_lipsync.live: true`, plus `live_python`
    (MuseTalk's `.venv\Scripts\python.exe`) and `live_musetalk` (the MuseTalk folder).
 9. Runs a speed test. About 0.3 s of rendering per second of speech is normal on an
    RTX 4090/5090.
 
 **Check it works:** start MAVIS. Within about 40 s the log shows
-`live lip-sync: ready after NN s`, and spoken lines log `lip-synced`.
+`live lip-sync: ready after NN s`, and spoken lines log `lip-synced`. If it says
+`using the MuseTalk server already on port 8790` after you updated MAVIS, an old server is
+still running: quit MAVIS completely and start it again.
+
+**How the avatar stays smooth:** each sentence's video begins on the frame of the avatar's
+loop where the picture already is (the end of the sentence before, or where the idle loop has
+got to), so the head doesn't jump at the start of a sentence; the tablet holds the last frame
+for about a second between sentences and fades each new clip in over 0.2 s. The details, the
+limits (speed, how long one sentence can be, what can still step) and how to reuse MuseTalk in
+another project are in
+[`MAVIS/ai-instructor/docs/MUSETALK_GUIDE.md`](MAVIS/ai-instructor/docs/MUSETALK_GUIDE.md); a
+ready-to-run installer for another project, with no MAVIS needed, is in [`musetalk-kit/`](musetalk-kit/README.md).
+`*.mp4` is git-ignored: `idle_cycle.mp4` has to be added with `git add -f`, like the other
+avatar videos (if it is missing, the tablet falls back to `idle.mp4` and the poses can step).
 
 > **Careful with `config.yaml`:** the two MuseTalk paths include the Windows user name,
 > and `config.yaml` is tracked in git. On a PC with a different user name, set your own

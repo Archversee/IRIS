@@ -69,7 +69,7 @@ does every step below, skips the ones already done, and can be re-run after fixi
 5. **Add the `xtcocotools` stand-in** (`musetalk_setup.py shim`). mmpose imports it only for datasets; inference never uses it.
 6. **Download the models** from Hugging Face (`musetalk_setup.py models`):
    `TMElyralab/MuseTalk`, `stabilityai/sd-vae-ft-mse`, `openai/whisper-tiny`, `yzd-v/DWPose`, `ManyOtherFunctions/face-parse-bisent`, `madebyollin/taesd`.
-7. **Prepare the avatar once**: `tools/musetalk_batch.py --prepare-only --source <idle.mp4>`. Settings used: v1.5, `extra_margin=10`, jaw parsing, cheek widths 90, 25 fps, first 8 s of the video.
+7. **Prepare the avatar once**: `tools/musetalk_batch.py --prepare-only --source <idle.mp4>`. Settings used: v1.5, `extra_margin=10`, jaw parsing, cheek widths 90, 25 fps, first 8 s of the video. Then **make the idle loop**: `tools/make_idle_cycle.py` writes `frontend/public/media/avatar/idle_cycle.mp4` (the same 8 s forward then backward, 400 frames; see 4.6). `setup_lipsync.bat` does both.
 8. **Point `config.yaml` at it** (`musetalk_setup.py config`): `live: true`, `live_python`, `live_musetalk`.
 9. **Speed test** (`musetalk_live.py --bench`). About 0.3 s of rendering per second of speech is normal.
 
@@ -118,7 +118,8 @@ HTTP API of the server:
 
 ```
 GET  /health                                  -> {"ok": true, "avatar": "mavis", "fps": 25, "size": [502, 676]}
-POST /render {"wav": "<path>", "out": "<path>"} -> {"ok": true, "secs": 1.23, "frames": 100, "prof": {...}}
+POST /render {"wav": "<path>", "out": "<path>", "start": 0..399}
+          -> {"ok": true, "secs": 1.23, "frames": 100, "start": 0, "end": 100, "prof": {...}}
 ```
 
 Command line: `--musetalk DIR` (required), `--avatar-id mavis`, `--port 8790`, `--fps 25`,
@@ -127,7 +128,7 @@ Command line: `--musetalk DIR` (required), `--avatar-id mavis`, `--port 8790`, `
 
 ### 4.4 On the tablet (`frontend/src/live/components/AvatarBox.jsx`)
 
-- `idle.mp4` loops underneath, muted.
+- `idle_cycle.mp4` loops underneath, muted. It is the avatar's 400-frame loop (the first 8 s of `idle.mp4` forward then backward, made with ffmpeg), so a frame number means the same pose in the idle loop and in every clip.
 - Over it, one wrapper holds the `intro.mp4` talking loop and **two** lip-sync clip players, used in turn.
 - A new clip loads in the hidden player and dissolves in over 200 ms **once it is actually playing**; the old clip stays up (frozen on its last frame) until then, so idle never flashes through.
 - The video follows the voice's audio clock: it seeks if more than 0.25 s apart, otherwise nudges its speed (0.9x-1.1x).
@@ -138,10 +139,26 @@ Command line: `--musetalk DIR` (required), `--avatar-id mavis`, `--port 8790`, `
 
 | Video | When | Made by |
 |---|---|---|
-| `idle.mp4` | Constantly, underneath; shown alone when MAVIS is silent | Pre-rendered |
+| `idle_cycle.mp4` | Constantly, underneath; shown alone when MAVIS is silent | Pre-rendered from `idle.mp4` (its first 8 s, forward then backward) |
 | Per-sentence MP4 | Each spoken sentence, if ready within 4 s | **MuseTalk, live** |
 | `intro.mp4` | Any sentence with no clip (too slow, server down, render failed) | Pre-rendered |
 | `intro_beginner.mp4`, `intro_training.mp4`, `fion.mp4` | Nothing in the current code references them | Leftovers |
+
+### 4.6 Pose continuity (no jump at the start of a sentence)
+
+The avatar moves slowly all the time, so a clip that always began on frame 0 jumped in pose
+whenever it started (measured: the picture differs from frame 0 by about 16 after 3 s, against
+about 1 between neighbouring frames). Now each clip **begins on the loop frame where the picture
+already is**:
+
+- **Between sentences (exact).** The next sentence starts on the frame the previous one ended on (`end` in the server's reply, `start` in the next request).
+- **After speech stops.** The tablet holds the last frame for 1.2 s, then its idle loop carries on from that same frame, in real time.
+- **A new burst of speech.** MAVIS predicts where the idle loop will have got to when the clip begins playing (end of the last clip, plus the time since the 1.2 s hold, at 25 frames per second) and starts the clip there. The prediction is off by roughly the render and network delay (a fraction of a second of motion), which the 200 ms dissolve hides.
+- **Where it lives:** `pose`, `pose_at()` and `live_video()` in `runtime/speech.py`; the clip's start frame travels to the tablet as `phase` on each clip.
+- **Repeated lines.** A clip already made is reused only if it starts within 12 frames (0.5 s) of the wanted frame, or the line is urgent (rank 3+: turn/roll-out/safety calls must not wait). Otherwise the sentence is rendered again from the right frame (`say_N_p<frame>.mp4`). Clips made ahead of time (the briefing) start on frame 0 and are always reused.
+- **Measured:** the jump from the end of one sentence to the start of the next dropped from 9.1 to 2.2 (a normal frame-to-frame change is 0.8).
+- **The idle loop file.** `frontend/public/media/avatar/idle_cycle.mp4` is made by `python tools/make_idle_cycle.py` (400 frames: `idle.mp4`'s first 8 s at 25 fps, forward then backward; run it again whenever `idle.mp4` changes). `*.mp4` is git-ignored, so add it with `git add -f`. If it is missing the tablet falls back to `idle.mp4` and clips can no longer start on the frame the picture is on.
+- **A MuseTalk server started before this change ignores `start`** (it renders from frame 0 while MAVIS assumes otherwise, which makes the poses wrong). Fully quit MAVIS, and the old server with it, after updating.
 
 ---
 
@@ -152,6 +169,7 @@ Command line: `--musetalk DIR` (required), `--avatar-id mavis`, `--port 8790`, `
 | Avatar videos | `frontend/public/media/avatar/` (`frontend/dist/media/avatar/` is a build copy) |
 | Server | `MAVIS/ai-instructor/tools/musetalk_live.py` |
 | Avatar preparation / old batch mode | `MAVIS/ai-instructor/tools/musetalk_batch.py` |
+| Idle loop (the avatar's 400-frame loop) | `MAVIS/ai-instructor/tools/make_idle_cycle.py` -> `frontend/public/media/avatar/idle_cycle.mp4` (git-ignored: `git add -f`) |
 | Setup helpers | `tools/setup_lipsync.bat`, `setup_lipsync.ps1`, `musetalk_setup.py` |
 | MAVIS client | `MAVIS/ai-instructor/voice/lipsync_live.py` |
 | When to render, what to publish | `MAVIS/ai-instructor/runtime/speech.py` |
@@ -168,7 +186,7 @@ These came from measuring real renders and a screen recording of the tablet.
 2. **Encoder colour bias.** The default 4:2:0 conversion darkened the whole picture by about 1 level; the encoder now uses `scale=flags=accurate_rnd+full_chroma_int+bicubic`.
 3. **Gaps between sentences showed the idle loop.** Fixed with the 1.2 s hold, the two alternating clip players, and a single fade to idle.
 4. **Glow ring flickered between sentences.** It dropped for about 0.2 s, darkening the top of the frame. It is now held on through the gaps.
-5. **Pose jump at each sentence start.** Every clip starts at avatar frame 0. Hidden with a 200 ms dissolve; not removed (see 8).
+5. **Pose jump at each sentence start.** Every clip used to start at avatar frame 0. Each clip now starts on the loop frame where the picture is (section 4.6); the 200 ms dissolve hides what is left.
 
 ---
 
@@ -202,7 +220,7 @@ These came from measuring real renders and a screen recording of the tablet.
 
 ### Picture
 - **Only the lower face moves.** Eyes, hair and head motion are the idle loop; no blinks or nods in time with speech.
-- **Loop is 8 s, ping-pong.** Each clip starts at frame 0, so the pose jumps slightly at each sentence start (hidden by the dissolve, not removed). Carrying the phase from sentence to sentence is not safe: renders can be made ahead of time and out of order.
+- **Loop is 8 s, ping-pong** (silent idle too: `idle_cycle.mp4` is 16 s, repeated). Sentences chain exactly, but the **first sentence of a burst** starts on a *predicted* frame, so a small step (a fraction of a second of motion) can remain, and the **first burst after the page loads** starts on frame 0 because MAVIS does not know where that tablet's idle loop is. A repeated, non-urgent line is rendered again (extra wait of up to about the render time) unless a saved clip starts close enough; urgent calls reuse the saved clip and may step.
 - **Half-size output and the tiny decoder** lose fine mouth and teeth detail. The `sd` decoder is sharper and about 3x slower.
 - **Skin tone** is matched to within about 3% on the one 4 s sentence I tested; other sentences may differ slightly, and the lips themselves cannot be colour-corrected.
 - **Colour tags.** The MuseTalk clips and `idle.mp4` are both untagged `yuv420p`. A browser may decode them with slightly different matrices. Measured as about 1 level of hue shift; left alone.
@@ -398,11 +416,12 @@ Two endpoints, JSON over HTTP:
 
 ```
 GET  /health  ->  {"ok": true, "avatar": "myavatar", "fps": 25, "size": [502, 676]}   (once models are loaded)
-POST /render  {"wav": "C:/abs/path/in.wav", "out": "C:/abs/path/out.mp4"}
-              ->  {"ok": true, "secs": 1.23, "frames": 100, "prof": {...}}              (blocks until done)
+POST /render  {"wav": "C:/abs/path/in.wav", "out": "C:/abs/path/out.mp4", "start": 0}
+              ->  {"ok": true, "secs": 1.23, "frames": 100, "start": 0, "end": 100, "prof": {...}}   (blocks until done)
 ```
 
 - Use **absolute paths**; the server and your app share the same disk.
+- `start` (optional, 0-399) is the frame of the avatar's 400-frame loop the clip begins on. **Pass the previous sentence's `end` as the next `start`** and the head does not jump between sentences. The loop is the avatar video's first 8 s forward then backward, so for a silent idle you can show the same loop (build it with ffmpeg: the first 8 s at 25 fps, followed by itself reversed) and resume it from frame `end`.
 - `/render` is **blocking** and the server does **one render at a time**. Send sentences in order and let the next one render while the previous one plays.
 - Errors come back as HTTP 500 with `{"ok": false, "error": "..."}`.
 
@@ -469,7 +488,7 @@ audio clock. A minimal browser version:
 Things that make it look good (all learned the hard way):
 - Put the avatar's **idle loop underneath** and the lip-sync clip on top. Show the clip only once it is actually **playing**.
 - **Do not drop back to idle between sentences.** Hold the last frame for about 1 s, then fade.
-- Use **two** clip `<video>` elements in turn and let the new one **dissolve in over about 200 ms**: each clip starts at the avatar's first frame, so the pose jumps slightly at each sentence start.
+- Use **two** clip `<video>` elements in turn and let the new one **dissolve in over about 200 ms**. If you start every clip on frame 0 the pose jumps at each sentence; passing `start` (above) removes most of it, and the dissolve hides the rest.
 - Keep any highlight or border around the avatar steady between sentences; toggling it per sentence reads as a brightness flicker.
 - Have a **fallback** (a generic talking loop, or the idle loop) for sentences with no clip.
 
@@ -513,7 +532,7 @@ default conversion to 4:2:0 darkened the whole picture by about 1 level.
 - **One render at a time**, and it shares the GPU with whatever else you run (games, simulators, other models). On a busy GPU one test render took 12 s instead of 1.2 s.
 - **First start takes about 1 minute** (model load plus a warm-up render); plan a fallback until `/health` answers.
 - Only the **lower face** is repainted; eyes, hair and head motion come from your loop video. No blinks or nods in time with speech.
-- The loop is **8 s, played forward then backward**; every clip starts at its first frame, so the pose jumps slightly at each sentence start (hide it with a short dissolve).
+- The loop is **8 s, played forward then backward**. With `start` you can make each sentence continue the previous one's pose; without it every clip starts on frame 0 and the pose jumps (hide it with a short dissolve).
 - Half-size output and the tiny decoder lose fine mouth and teeth detail; `--decoder sd` is sharper and about 3x slower.
 - Skin tone was corrected to within about 3% on the one avatar and sentence tested; check yours.
 - The clip is silent and the browser must follow the audio clock; a stalled network request can put the lips off the words until the player re-seeks.
@@ -787,7 +806,9 @@ avatar is the one musetalk_prepare.py prepared (cached under
 a WAV into a silent MP4 of the avatar saying it -- frames go straight from the GPU
 into the encoder, at --scale of the avatar video's size.
 
-  POST /render {"wav": path, "out": path}  -> {"ok": true, "secs": render time, "frames": n}
+  POST /render {"wav": path, "out": path, "start": frame}  -> {"ok": true, "secs": render time, "frames": n, "end": frame}
+                  (start, optional: which frame of the avatar's loop the clip begins on, 0..N-1;
+                   begin the next sentence on the previous one's "end" and the head doesn't jump)
   GET  /health                             -> {"ok": true, ...} once the models are loaded
 
 --bench WAV renders one file and prints the timing instead of serving.
@@ -820,6 +841,7 @@ ap.add_argument("--decoder", choices=("taesd", "sd"), default="taesd",
 ap.add_argument("--no-tone-match", dest="tone_match", action="store_false",
                 help="don't colour-match the generated lower face to the real skin (see _blend)")
 ap.add_argument("--bench", help="render this WAV once, print the timing, exit")
+ap.add_argument("--bench-start", type=int, default=0, help="the avatar-loop frame --bench starts on")
 ap.add_argument("--bench-out", help="where --bench writes its MP4 (default: next to the WAV)")
 cli = ap.parse_args()
 for _s in (sys.stdout, sys.stderr):            # MuseTalk prints CJK text; Windows consoles are cp1252
@@ -986,13 +1008,17 @@ def _blend(i: int, face: np.ndarray, tone: dict) -> np.ndarray:
     return out
 
 
-def render(wav: str, out: str) -> dict:
-    return _worker.submit(_render, wav, out).result()
+def render(wav: str, out: str, start: int = 0) -> dict:
+    return _worker.submit(_render, wav, out, start).result()
 
 
 @torch.no_grad()
-def _render(wav: str, out: str) -> dict:
+def _render(wav: str, out: str, start: int = 0) -> dict:
+    """`start`: which frame of the avatar's loop (0..N-1) the clip begins on. A sentence
+    that starts where the last one ended, or where the idle loop is, has no jump in pose."""
     t0 = time.time()
+    start = int(start) % N
+    lat = latents[start:] + latents[:start] if start else latents      # the loop, begun at `start`
     if True:
         feats, length = audio_processor.get_audio_feature(wav, weight_dtype=dtype)
         chunks = audio_processor.get_whisper_chunk(feats, device, dtype, whisper, length, fps=FPS,
@@ -1009,7 +1035,7 @@ def _render(wav: str, out: str) -> dict:
         prof = {"audio": time.time() - t0, "gpu": 0.0, "blend": 0.0, "write": 0.0}
         try:
             bs = cli.batch_size
-            for whisper_batch, latent_batch in datagen(chunks, latents, bs, device=device):
+            for whisper_batch, latent_batch in datagen(chunks, lat, bs, device=device):
                 tg = time.time()
                 real = len(latent_batch)
                 if real < bs:
@@ -1024,7 +1050,7 @@ def _render(wav: str, out: str) -> dict:
                 prof["gpu"] += time.time() - tg
                 for face in faces:
                     tb = time.time()
-                    img = _blend(n % N, face.astype(np.uint8), tone)
+                    img = _blend((start + n) % N, face.astype(np.uint8), tone)
                     tw = time.time()
                     enc.stdin.write(img.tobytes())
                     prof["blend"] += tw - tb
@@ -1043,7 +1069,7 @@ def _render(wav: str, out: str) -> dict:
                 pass
             raise
         os.replace(tmp, out)
-    return {"ok": True, "secs": round(time.time() - t0, 3), "frames": n,
+    return {"ok": True, "secs": round(time.time() - t0, 3), "frames": n, "start": start, "end": (start + n) % N,
             "prof": {k: round(v, 3) for k, v in prof.items()}}
 
 
@@ -1068,7 +1094,7 @@ warm_up()
 
 if cli.bench:
     out = cli.bench_out or str(Path(cli.bench).with_suffix(".live.mp4"))
-    r = render(cli.bench, out)
+    r = render(cli.bench, out, cli.bench_start)
     dur = r["frames"] / FPS
     print(f"{r['frames']} frames ({dur:.1f} s of speech) in {r['secs']:.2f} s "
           f"= {r['secs'] / dur:.2f} s per second of speech -> {out}  {r['prof']}")
@@ -1095,7 +1121,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(404, {"ok": False})
         try:
             req = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-            self._reply(200, render(str(req["wav"]), str(req["out"])))
+            self._reply(200, render(str(req["wav"]), str(req["out"]), int(req.get("start") or 0)))
         except Exception as e:                 # noqa: BLE001 -- report it, keep serving
             self._reply(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
 

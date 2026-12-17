@@ -52,7 +52,7 @@ export function useInstructorVoice(audio, active) {
       playingRef.current = true;
       voice.src = "/mavis" + clip.url;
       // every sentence: the avatar talks while it plays (its own lip-sync clip if it has one)
-      setFace({ video: clip.video ? "/mavis" + clip.video : null, audio: voice, seq: clip.seq });
+      setFace({ video: clip.video ? "/mavis" + clip.video : null, audio: voice, seq: clip.seq, phase: clip.phase ?? 0 });
       voice.play().catch((e) => {
         console.warn("MAVIS voice blocked by the browser:", e);
         playingRef.current = false;

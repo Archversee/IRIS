@@ -6,7 +6,8 @@ import { useSyncExternalStore } from "react";
 // lip-sync clip (MAVIS voice/lipsync.py): AvatarBox plays that clip following
 // `audio` -- the element playing the sentence -- so the lips stay on the words.
 // Without one, AvatarBox shows its general talking loop.
-//   face = { video: url | null, audio: HTMLAudioElement, seq } | null
+//   face = { video: url | null, audio: HTMLAudioElement, seq, phase } | null
+// phase: which frame (0..399) of the avatar's loop the video begins on (MAVIS runtime/speech.py).
 let face = null;
 const listeners = new Set();
 

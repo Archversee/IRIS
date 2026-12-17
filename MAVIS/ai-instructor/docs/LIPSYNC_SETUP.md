@@ -24,6 +24,11 @@ the avatar saying that sentence, and the tablet plays it in step with the voice.
   `C:\Users\<user>\lipsync\MuseTalk`.
 - **Without it, MAVIS still works.** It logs a warning and the avatar shows a general
   talking loop (`intro.mp4`) while MAVIS speaks.
+- **Each sentence's video begins on the frame of the avatar's 400-frame loop where the
+  picture already is** (the end of the sentence before, or where the idle loop has got to),
+  so the head doesn't jump. The idle loop is `frontend/public/media/avatar/idle_cycle.mp4`
+  (made below). How this works, its limits, and reusing MuseTalk elsewhere:
+  [MUSETALK_GUIDE.md](MUSETALK_GUIDE.md).
 
 The working reference setup: an RTX 5090 laptop, Python 3.12, PyTorch 2.11.0 cu128, and
 MuseTalk at commit `2536eaf`. That setup rendered about 0.3 s of video per second of
@@ -185,7 +190,22 @@ first use, from adrianbulat.com.
 
 The last line must be `avatar ready: ...\results\v15\avatars\mavis`.
 
-**If the avatar video ever changes,** run this again with `--redo-avatar` added.
+**If the avatar video ever changes,** run this again with `--redo-avatar` added, and make the
+idle loop again (next step).
+
+## Make the idle loop
+
+The avatar's idle loop must be the same 400 frames the clips are drawn on (the first 8 s of
+`idle.mp4` at 25 fps, forward then backward), so that a frame number means the same pose in
+the idle loop and in every clip:
+
+```powershell
+& $PY -I "$REPO\MAVIS\ai-instructor\tools\make_idle_cycle.py"
+```
+
+The last line reads `...idle_cycle.mp4: 400 frames (16 s)`. `*.mp4` is git-ignored, so add
+the file with `git add -f frontend/public/media/avatar/idle_cycle.mp4`. If it is missing, the
+tablet falls back to `idle.mp4` and a sentence can no longer begin on the frame the picture is on.
 
 ## Configure MAVIS
 
@@ -246,6 +266,8 @@ shows up as a change. Tell the user, so they don't commit one PC's paths over th
 | `live lip-sync: avatar_lipsync.live_python / live_musetalk not found` | Paths in `config.yaml` don't match `$MT`. |
 | `live lip-sync too slow for say_N.wav` on every line | A render took over `live_max_wait_s`. Check the benchmark speed. First suspect another program using the GPU heavily; the laptop GPU in power-saving mode is another cause. |
 | Port 8790 already in use by something else | Set `live_port` to another free port. |
+| The head jumps at the start of sentences, or the log says `using the MuseTalk server already on port 8790` after an update | A MuseTalk server started before the update is still running; it ignores the new `start` frame. Quit MAVIS completely (and stop the old server) and start it again. |
+| The avatar's idle loop looks different / poses step | `idle_cycle.mp4` missing (the tablet then uses `idle.mp4`): run `tools/make_idle_cycle.py`. |
 | `Error no file named diffusion_pytorch_model.safetensors` in the log | Harmless. diffusers looks for that file first, then loads the `.bin`. |
 
 ## Files involved (in this repo)
@@ -253,9 +275,11 @@ shows up as a change. Tell the user, so they don't commit one PC's paths over th
 - `MAVIS/ai-instructor/tools/musetalk_live.py`: the live server. Run with MuseTalk's Python.
 - `MAVIS/ai-instructor/tools/musetalk_batch.py`: prepares the avatar, and can pre-render
   the scripted-dialogue clip library.
+- `MAVIS/ai-instructor/tools/make_idle_cycle.py`: makes `idle_cycle.mp4`, the avatar's idle
+  loop (the same 400 frames the clips use).
 - `MAVIS/ai-instructor/voice/lipsync_live.py`: MAVIS's side. Starts and stops the server
   and requests videos.
 - `MAVIS/ai-instructor/runtime/speech.py`: attaches each sentence's video to what the
-  tablet plays.
+  tablet plays, and picks the loop frame each video begins on (`pose`, `live_video`).
 - `frontend/src/live/components/AvatarBox.jsx`: plays the video over the idle loop, in
   step with the voice.

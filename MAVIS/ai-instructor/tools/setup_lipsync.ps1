@@ -131,6 +131,14 @@ if (Test-Path (Join-Path $MT "results\v15\avatars\mavis\latents.pt")) {
               "--source", (Join-Path $Repo "frontend\public\media\avatar\idle.mp4"), "--prepare-only") "Preparing the avatar"
     Ok "prepared"
 }
+# the avatar's idle loop: the same 400 frames the clips are drawn on, so a clip can begin on the frame the picture is on
+$cycle = Join-Path $Repo "frontend\public\media\avatar\idle_cycle.mp4"
+if (Test-Path $cycle) {
+    Ok "idle loop (idle_cycle.mp4) already there"
+} else {
+    Run $PY @("-I", (Join-Path $Tools "make_idle_cycle.py")) "Making the idle loop"
+    Ok "idle loop made (idle_cycle.mp4)"
+}
 
 # ---------------------------------------------------------------------------
 Step 8 "Pointing MAVIS's config.yaml at this MuseTalk"
