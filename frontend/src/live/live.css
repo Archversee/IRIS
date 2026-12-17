@@ -259,7 +259,7 @@
    Up fast when MAVIS starts talking, a gentle fade out once she has really stopped. */
 .mavis-avatar .mavis-avatar__faces {
   position: absolute; inset: 0; pointer-events: none;
-  opacity: 0; transition: opacity 250ms ease-out;
+  opacity: 0; transition: opacity 120ms ease-out;
 }
 .mavis-avatar .mavis-avatar__faces.is-on { opacity: 1; transition: opacity 80ms linear; }
 /* inside, layers switch instantly (no fade): the old one stays under the new one until it is playing */

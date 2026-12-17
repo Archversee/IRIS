@@ -39,7 +39,9 @@ function idleTimeAt(t, phase = 0) {
   return ((phase + Math.floor(t * CLIP_FPS)) % LOOP_FRAMES) / CLIP_FPS;
 }
 
-const HOLD_MS = 1200;          // after the last sentence: stay "talking" this long, so a gap between sentences never shows idle
+const READY_MS = 60;           // a new sentence's clip still isn't playing this long after the last one stopped: the idle loop carries on meanwhile
+const HOLD_MS = 50;            // no next sentence yet: wait this long (a clip is often starting), then the idle loop carries on from the pose the clip ended on
+                               // (it is the same 400 frames, so the picture never freezes on the last frame; MAVIS speech.py HOLD_S = this)
 
 export default function AvatarBox({ speaking }) {
   const videoRef = useRef(null);
@@ -56,6 +58,9 @@ export default function AvatarBox({ speaking }) {
   const [cut, setCut] = useState(false);          // the front clip replaced the picture with a cut (no dissolve)
   const holdRef = useRef(false);
   const shownRef = useRef(null);
+  const endedAt = useRef(0);       // when the front clip stopped moving (its sentence ended); 0 while it plays
+  const fading = useRef(false);    // the clip layers are on their way out
+  const handed = useRef(false);    // the idle loop is carrying on from the front clip's last frame
   const face = useFace();
   const clip = face?.video || null;
 
@@ -66,22 +71,34 @@ export default function AvatarBox({ speaking }) {
     return () => clearTimeout(holdTimer.current);
   }, []);
 
-  // speech on: layers up at once. Speech off: wait HOLD_MS (the next sentence may be
-  // about to start), then fade out to the idle loop, on the same pose the clip ended on.
+  // The picture is never held on a frame. When a clip stops moving (its sentence ended and no
+  // other clip is playing yet) the idle loop -- the same 400 frames -- is moved to the frame the
+  // clip stopped on and runs on from there; after `lead` s the clip layers fade out over it.
+  const handoff = (lead) => {
+    const idle = videoRef.current;
+    const v = clipRefs[frontRef.current].current;
+    if (shownRef.current === "clip" && idle && v && !handed.current) {          // (under the clip layers: not on show yet)
+      const since = endedAt.current ? (performance.now() - endedAt.current) / 1000 : 0;
+      idle.currentTime = idleTimeAt(v.currentTime + since + lead, phaseRef.current);
+      idle.play().catch(() => {});
+      handed.current = true;
+    }
+    clearTimeout(holdTimer.current);
+    fading.current = true;
+    holdTimer.current = setTimeout(() => { holdRef.current = false; fading.current = false; setHold(false); }, lead * 1000);
+  };
+
+  // speech on: layers up at once. Speech off: hand over to the idle loop (after HOLD_MS, as the
+  // next sentence may be about to start).
   useEffect(() => {
     if (face) {
       clearTimeout(holdTimer.current);
+      fading.current = false;
       if (!holdRef.current) { holdRef.current = true; show(null); setHold(true); }
       return;
     }
-    clearTimeout(holdTimer.current);
-    holdTimer.current = setTimeout(() => {
-      const idle = videoRef.current;
-      const v = clipRefs[frontRef.current].current;
-      if (shownRef.current === "clip" && idle && v) idle.currentTime = idleTimeAt(v.currentTime, phaseRef.current);
-      holdRef.current = false;
-      setHold(false);
-    }, HOLD_MS);
+    if (!endedAt.current) endedAt.current = performance.now();
+    handoff(HOLD_MS / 1000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [face]);
 
@@ -96,7 +113,7 @@ export default function AvatarBox({ speaking }) {
 
   // a sentence's own lip-sync clip
   useEffect(() => {
-    if (!face) { clipRefs[frontRef.current].current?.pause(); return; }   // hold the last frame
+    if (!face) { clipRefs[frontRef.current].current?.pause(); return; }
     if (!clip) { clipRefs[frontRef.current].current?.pause(); show("talk"); return; }
     const next = 1 - frontRef.current;
     const v = clipRefs[next].current;
@@ -104,6 +121,13 @@ export default function AvatarBox({ speaking }) {
     const a = face.audio;
     const phase0 = face.phase ?? 0;
     let raf = 0;
+    let started = false;
+    if (shownRef.current === "clip" && !handed.current) endedAt.current = performance.now();   // the one before stops now
+    const watch = setInterval(() => {                  // the clip isn't ready and the picture has stopped: idle loop
+      const prev = clipRefs[frontRef.current].current;
+      if (started || !holdRef.current || shownRef.current !== "clip" || !prev) return;
+      if ((prev.paused || prev.ended) && performance.now() - endedAt.current > READY_MS && !fading.current) handoff(0);
+    }, 20);
     v.src = clip;
     v.currentTime = 0;
     v.playbackRate = 1;
@@ -119,12 +143,18 @@ export default function AvatarBox({ speaking }) {
     const shownNow = () => {                           // the new clip is on screen: swap, old one goes underneath
       const prev = clipRefs[frontRef.current].current;
       const idle = videoRef.current;
+      started = true;
+      clearTimeout(holdTimer.current);                 // (a handover to the idle loop in progress is over)
+      fading.current = false;
+      if (!holdRef.current) { holdRef.current = true; setHold(true); }
       let seamless = false;                            // does it begin where the picture is?
-      if (shownRef.current === "clip" && prev) {
+      if (shownRef.current === "clip" && prev && !handed.current) {
         seamless = loopDist((phaseRef.current + Math.floor(prev.currentTime * CLIP_FPS)) % LOOP_FRAMES, phase0) <= CUT_FRAMES;
       } else if (shownRef.current !== "talk" && idle) {
         seamless = loopDist(Math.round(idle.currentTime * CLIP_FPS) % LOOP_FRAMES, phase0) <= CUT_FRAMES;
       }
+      handed.current = false;
+      endedAt.current = 0;
       setCut(seamless);
       clipRefs[frontRef.current].current?.pause();
       frontRef.current = next;
@@ -137,6 +167,7 @@ export default function AvatarBox({ speaking }) {
     v.addEventListener("error", failed);
     raf = requestAnimationFrame(follow);
     return () => {
+      clearInterval(watch);
       cancelAnimationFrame(raf);
       v.removeEventListener("playing", shownNow);
       v.removeEventListener("error", failed);

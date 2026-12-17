@@ -102,10 +102,10 @@ def build_speech(rt):
 
     # ---- the avatar's pose, so a sentence's video starts where the picture already is ----
     # pose = the frame of the 400-frame loop the avatar is on at time t (loop clock): where the
-    # last published clip ends. The tablet holds that last frame HOLD_S, then its idle loop
-    # (the same 400 frames) carries on from it in real time -- so the pose at any later time is known.
+    # last published clip ends. HOLD_S after it, the tablet's idle loop (the same 400 frames) carries
+    # on from that frame in real time (it is never held frozen) -- so the pose at any later time is known.
     FPS, LOOP = LiveLipsync.FPS, LiveLipsync.LOOP_FRAMES
-    HOLD_S = 1.2           # = AvatarBox's HOLD_MS: then its idle loop carries on from the clip's last frame
+    HOLD_S = 0.05          # = AvatarBox's HOLD_MS
     POSE_TOL = 12          # a clip already made is reused if its start is within this many frames (0.5 s)
     RENDER_EST = (0.35, 0.3)   # a render takes about 0.35 x the speech + 0.3 s
     pose: dict = {"p": None, "t": 0.0}
@@ -289,6 +289,11 @@ def build_speech(rt):
                     wav = await make_wav(part)       # the tablet is still playing the one before
                     if gen != rt.speak_gen["n"]:
                         return
+                    if i + 1 < len(parts) and not (use_clips and lipsync.lookup(parts[i + 1])):
+                        # the next sentence's voice is made while this one's video is, so the
+                        # tablet doesn't wait for it between the two
+                        nxt = asyncio.ensure_future(make_wav(parts[i + 1]))
+                        nxt.add_done_callback(lambda f: f.cancelled() or f.exception())
                     if wav is None:
                         log.warning("TTS synth failed. No audio: %s", part[:80])
                         done_at = max(done_at, rt.loop.time()) + min(6.0, 0.4 + len(part) / 15)  # console mode
