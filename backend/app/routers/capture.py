@@ -49,8 +49,17 @@ _JPEG_QUALITY = 70
 _BOUNDARY = "frame"
 
 
+def _profiles() -> list[tuple[str, str, str]]:
+    """(sim, OTW title, instrument title) in the order they're tried: whichever
+    sim has its windows open is the one captured, no setting to flip."""
+    return [("msfs", settings.capture_otw_title, settings.capture_instrument_title),
+            ("p3d", settings.capture_p3d_otw_title, settings.capture_p3d_instrument_title)]
+
+
 def _title_for(screen: str) -> str:
-    return {"otw": settings.capture_otw_title, "instrument": settings.capture_instrument_title}[screen]
+    """What the screen is looked for as, for messages: every sim's title."""
+    i = 1 if screen == "otw" else 2
+    return " or ".join(p[i] for p in _profiles())
 
 
 # ---------------------------------------------------------------------------
@@ -81,7 +90,17 @@ def _visible_windows() -> list[tuple[int, str, int]]:
 
 
 def find_window(screen: str) -> tuple[int, str] | None:
-    """Best window whose title contains this screen's configured title.
+    """The screen's window, from the first sim (MSFS, then Prepar3D) whose main
+    window is open. Both screens come from the same sim: an unrelated window that
+    merely has "Cessna 172" in its title is never paired with a Prepar3D OTW."""
+    for _sim, otw, inst in _profiles():
+        if _find_by_title(otw, inst, "otw"):
+            return _find_by_title(otw if screen == "otw" else inst, inst if screen == "otw" else otw, screen)
+    return None
+
+
+def _find_by_title(want: str, other: str, screen: str) -> tuple[int, str] | None:
+    """Best window whose title contains `want`.
 
     The instrument window's title is checked against the OTW one too, so a
     popout titled e.g. "Cessna 172 - Microsoft Flight Simulator" is never
@@ -89,8 +108,7 @@ def find_window(screen: str) -> tuple[int, str] | None:
     ones that merely contain it (a browser tab about MSFS, say), then the
     biggest window wins.
     """
-    want = _title_for(screen).lower()
-    other = _title_for("instrument" if screen == "otw" else "otw").lower()
+    want, other = want.lower(), other.lower()
     matches = []
     for hwnd, title, area in _visible_windows():
         t = title.lower()
