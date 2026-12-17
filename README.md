@@ -332,7 +332,7 @@ still running: quit MAVIS completely and start it again.
 **How the avatar stays smooth:** each sentence's video begins on the frame of the avatar's
 loop where the picture already is (the end of the sentence before, or where the idle loop has
 got to), so the head doesn't jump at the start of a sentence; the tablet holds the last frame
-for about a second between sentences and fades each new clip in over 0.2 s. The details, the
+for about a second between sentences and cuts to a new clip when it begins where the picture is, else fades it in over 0.4 s. The details, the
 limits (speed, how long one sentence can be, what can still step) and how to reuse MuseTalk in
 another project are in
 [`MAVIS/ai-instructor/docs/MUSETALK_GUIDE.md`](MAVIS/ai-instructor/docs/MUSETALK_GUIDE.md); a

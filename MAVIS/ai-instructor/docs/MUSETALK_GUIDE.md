@@ -130,7 +130,7 @@ Command line: `--musetalk DIR` (required), `--avatar-id mavis`, `--port 8790`, `
 
 - `idle_cycle.mp4` loops underneath, muted. It is the avatar's 400-frame loop (the first 8 s of `idle.mp4` forward then backward, made with ffmpeg), so a frame number means the same pose in the idle loop and in every clip.
 - Over it, one wrapper holds the `intro.mp4` talking loop and **two** lip-sync clip players, used in turn.
-- A new clip loads in the hidden player and dissolves in over 200 ms **once it is actually playing**; the old clip stays up (frozen on its last frame) until then, so idle never flashes through.
+- A new clip loads in the hidden player and comes in **once it is actually playing** (a plain cut when it starts on the frame the picture is on, else a 400 ms dissolve); the old clip stays up (frozen on its last frame) until then, so idle never flashes through.
 - The video follows the voice's audio clock: it seeks if more than 0.25 s apart, otherwise nudges its speed (0.9x-1.1x).
 - After the last sentence the last frame is held for 1.2 s (`HOLD_MS`) so a short gap never returns to idle. Then it fades out over 250 ms to the idle loop, which is first moved to the pose the clip ended on.
 - The blue glow ring around the avatar is held on through the gaps as well.
@@ -153,11 +153,11 @@ already is**:
 
 - **Between sentences (exact).** The next sentence starts on the frame the previous one ended on (`end` in the server's reply, `start` in the next request).
 - **After speech stops.** The tablet holds the last frame for 1.2 s, then its idle loop carries on from that same frame, in real time.
-- **A new burst of speech.** MAVIS predicts where the idle loop will have got to when the clip begins playing (end of the last clip, plus the time since the 1.2 s hold, at 25 frames per second) and starts the clip there. The prediction is off by roughly the render and network delay (a fraction of a second of motion), which the 200 ms dissolve hides.
+- **A new burst of speech.** MAVIS predicts where the idle loop will have got to when the clip begins playing (end of the last clip, plus the time since the 1.2 s hold, at 25 frames per second) and starts the clip there. The prediction is off by roughly the render and network delay (a fraction of a second of motion), which the dissolve hides.
 - **Where it lives:** `pose`, `pose_at()` and `live_video()` in `runtime/speech.py`; the clip's start frame travels to the tablet as `phase` on each clip.
-- **Repeated lines.** A clip already made is reused only if it starts within 12 frames (0.5 s) of the wanted frame, or the line is urgent (rank 3+: turn/roll-out/safety calls must not wait). Otherwise the sentence is rendered again from the right frame (`say_N_p<frame>.mp4`). Clips made ahead of time (the briefing) start on frame 0 and are always reused.
+- **Repeated lines.** A clip already made is reused only if it starts within 12 frames (0.5 s) of the wanted frame, or the line is urgent (rank 3+: turn/roll-out/safety calls must not wait). Otherwise the sentence is rendered again from the right frame (`say_N_p<frame>.mp4`). Clips made ahead of time (the briefing) are made as one chain: the first begins on a guess of where the picture will be, and each later sentence begins on the frame the one before ends on, so the briefing runs on without a jump; they are always reused as made.
 - **Measured:** the jump from the end of one sentence to the start of the next dropped from 9.1 to 2.2 (a normal frame-to-frame change is 0.8).
-- **Cut, don't dissolve, when the poses match.** Blending two different mouth shapes shows as a ghost (doubled eyes and lips). The tablet compares the new clip's start frame with the frame the picture is on (the previous clip's end, or the idle loop's) and replaces it with a plain cut if they are within 6 frames; only when they differ more does the new clip dissolve in over 200 ms.
+- **Cut, don't dissolve, when the poses match.** Blending two different mouth shapes shows as a ghost (doubled eyes and lips). The tablet compares the new clip's start frame with the frame the picture is on (the previous clip's end, or the idle loop's) and replaces it with a plain cut if they are within 6 frames; only when they differ more does the new clip dissolve in, slowly (400 ms), so a larger step reads as a head movement, not a sudden swap.
 - **The idle loop file.** `frontend/public/media/avatar/idle_cycle.mp4` is made by `python tools/make_idle_cycle.py` (400 frames: `idle.mp4`'s first 8 s at 25 fps, forward then backward; run it again whenever `idle.mp4` changes). `*.mp4` is git-ignored, so add it with `git add -f`. If it is missing the tablet falls back to `idle.mp4` and clips can no longer start on the frame the picture is on.
 - **A MuseTalk server started before this change ignores `start`** (it renders from frame 0 while MAVIS assumes otherwise, which makes the poses wrong). Fully quit MAVIS, and the old server with it, after updating.
 
@@ -187,7 +187,7 @@ These came from measuring real renders and a screen recording of the tablet.
 2. **Encoder colour bias.** The default 4:2:0 conversion darkened the whole picture by about 1 level; the encoder now uses `scale=flags=accurate_rnd+full_chroma_int+bicubic`.
 3. **Gaps between sentences showed the idle loop.** Fixed with the 1.2 s hold, the two alternating clip players, and a single fade to idle.
 4. **Glow ring flickered between sentences.** It dropped for about 0.2 s, darkening the top of the frame. It is now held on through the gaps.
-5. **Pose jump at each sentence start.** Every clip used to start at avatar frame 0. Each clip now starts on the loop frame where the picture is (section 4.6); a plain cut when the poses match, a 200 ms dissolve when they do not.
+5. **Pose jump at each sentence start.** Every clip used to start at avatar frame 0. Each clip now starts on the loop frame where the picture is (section 4.6); a plain cut when the poses match, a 400 ms dissolve when they do not.
 6. **Colour tags.** Clips are labelled BT.709 like the avatar video, so browsers decode both alike (see 8).
 
 ---
@@ -490,7 +490,7 @@ audio clock. A minimal browser version:
 Things that make it look good (all learned the hard way):
 - Put the avatar's **idle loop underneath** and the lip-sync clip on top. Show the clip only once it is actually **playing**.
 - **Do not drop back to idle between sentences.** Hold the last frame for about 1 s, then fade.
-- Use **two** clip `<video>` elements in turn and let the new one **dissolve in over about 200 ms**. If you start every clip on frame 0 the pose jumps at each sentence; passing `start` (above) removes most of it, and the dissolve hides the rest.
+- Use **two** clip `<video>` elements in turn and let the new one **dissolve in over about 400 ms** (or cut, if its first frame is where the picture already is). If you start every clip on frame 0 the pose jumps at each sentence; passing `start` (above) removes most of it, and the dissolve hides the rest.
 - Keep any highlight or border around the avatar steady between sentences; toggling it per sentence reads as a brightness flicker.
 - Have a **fallback** (a generic talking loop, or the idle loop) for sentences with no clip.
 

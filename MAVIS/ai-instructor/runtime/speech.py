@@ -157,13 +157,15 @@ def build_speech(rt):
         return await asyncio.shield(fut)    # a cut-off line doesn't cancel a clip a prewarm also wants
 
     async def live_video(wav: Path, wait: bool = True, t_play: float | None = None,
-                         urgent: bool = False) -> dict | None:
+                         urgent: bool = False, start_hint: int | None = None) -> dict | None:
         """The avatar saying this WAV (MuseTalk) as {start, end, frames, mp4}, or None if live
         lip-sync is off / not up yet / too slow: waits at most live.max_wait_s, and a video that
         comes later is kept for next time.
 
         t_play: when the tablet will start on it (loop clock), or None (made ahead, e.g. the
-        briefing: it begins on frame 0 and is reused whatever the pose then). The video begins
+        briefing: it begins on `start_hint` -- the frame the sentence before it ends on, so a
+        line made ahead in pieces still runs on without a jump -- or on a guess of where the
+        picture will be, and it is reused whatever the pose then). The video begins
         on the frame the avatar will be on at t_play. One made earlier is reused if it begins
         close enough to that (or it's an urgent call, which must not wait for a new one);
         otherwise the sentence is made again from the right frame."""
@@ -176,7 +178,8 @@ def build_speech(rt):
             break
         fut = rendering.get(wav)
         if fut is None:
-            start = want or 0
+            start = want if want is not None else (start_hint if start_hint is not None
+                                                   else pose_at(rt.loop.time() + 2.0))
             mp4 = wav.with_suffix(".mp4") if not clips_made.get(wav) else wav.with_name(f"{wav.stem}_p{start}.mp4")
 
             def made(f, w=wav):
@@ -211,11 +214,13 @@ def build_speech(rt):
         from voice.units import standard_units
 
         async def go():
+            chain = None                       # the frame the sentence before ends on: each one begins there
             for t in texts:
                 for part in split_sentences(standard_units(t)):
                     wav = await make_wav(part)
                     if wav is not None and not (use_clips and lipsync.lookup(part)):
-                        await live_video(wav)
+                        v = await live_video(wav, start_hint=chain)
+                        chain = v["end"] if v else None
         asyncio.ensure_future(go())
 
     async def init_tts():
