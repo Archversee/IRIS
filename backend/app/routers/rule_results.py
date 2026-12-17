@@ -20,6 +20,7 @@ import re
 from pathlib import Path
 from uuid import UUID
 
+import asyncpg
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -56,6 +57,16 @@ def require_instructor(user: dict = Depends(current_user)) -> dict:
 
 def _who(user: dict) -> str:
     return user.get("full_name") or user.get("username") or "instructor"
+
+
+async def _record_account(conn, table: str, column: str, key, user_id) -> None:
+    """Also keep WHICH account gave the verdict / sign-off (db/schema_schools.sql):
+    the name in reviewed_by / signed_off_by changes when the account is renamed,
+    the id doesn't. Best effort: skipped if the column isn't there yet."""
+    try:
+        await conn.execute(f"update {table} set {column}=$2 where id=$1", key, user_id)
+    except asyncpg.UndefinedColumnError:
+        log.warning("%s.%s missing -- run db/schema_schools.sql (IRIS applies it at startup)", table, column)
 
 
 EVAL_JSONB = ("rules", "summary")                       # flight_evaluations
@@ -124,6 +135,8 @@ async def set_verdict(result_id: int, body: VerdictIn, user: dict = Depends(requ
             update rule_results set instructor_verdict=$2, instructor_note=$3,
                    reviewed_by=$4, reviewed_at=now()
              where id=$1 returning *""", result_id, body.instructor_verdict, note, _who(user))
+        if row is not None:
+            await _record_account(conn, "rule_results", "reviewed_by_id", result_id, user.get("id"))
     if row is None:
         raise HTTPException(404, "No such rule result")
     d = _row(row, RESULT_JSONB)
@@ -149,10 +162,12 @@ async def sign_off(session_id: UUID, body: SignOffIn, user: dict = Depends(requi
                 update flight_evaluations set signed_off_by=$2, signed_off_at=now(), instructor_comment=$3
                  where id=$1 returning signed_off_by, signed_off_at, instructor_comment""",
                 ev["id"], _who(user), (body.comment or "").strip() or None)
+            await _record_account(conn, "flight_evaluations", "signed_off_by_id", ev["id"], user.get("id"))
         else:
             row = await conn.fetchrow("""
                 update flight_evaluations set signed_off_by=null, signed_off_at=null
                  where id=$1 returning signed_off_by, signed_off_at, instructor_comment""", ev["id"])
+            await _record_account(conn, "flight_evaluations", "signed_off_by_id", ev["id"], None)
     return _row(row)
 
 

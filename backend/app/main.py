@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import access, auth, db, deleted_sessions, eye_clock, incident_explain, mavis_bridge, recordings, videos
+from . import access, auth, db, deleted_sessions, eye_clock, incident_explain, mavis_bridge, recordings, schools, videos
 from .config import settings
 from .routers import (accounts, adapter, aoi_zones, analytics, capture, data, debrief, incidents, ingest, leaderboard, progress,
                       routes, rule_results, sessions, stream, workload)
@@ -40,6 +40,8 @@ async def lifespan(app: FastAPI):
         await leaderboard.ensure_schema()  # leaderboard_entries + its circuit/aircraft/expert columns
     except Exception as e:  # e.g. sessions table not created yet -- never block startup
         logging.getLogger(__name__).warning("leaderboard schema not applied: %s", e)
+    # last: needs users, sessions.pilot_user_id and the rule-check tables to exist
+    await schools.ensure_schema()  # schools; school / aircraft profile / sim adapter on flights; who signed off (id)
     # Background WS client into MAVIS -- reconnects on its own if MAVIS
     # isn't up yet/goes away, so this never blocks IRIS's own startup or
     # crashes the app when MAVIS is offline. See docs/INTEGRATION_PLAN.md §1b.

@@ -179,7 +179,7 @@ def map_scorecard_row(session_id: UUID, state: dict, sc: dict) -> tuple:
 
 class _SessionCursor:
     __slots__ = ("seen", "ended", "transcript_len", "last_scorecard_seq", "row_buffer", "events_sig", "flights_sig",
-                 "aircraft")
+                 "aircraft", "provenance")
 
     def __init__(self):
         self.seen = False
@@ -199,6 +199,7 @@ class _SessionCursor:
         self.events_sig: str | None = None   # last flight_events list written, to skip unchanged pushes
         self.flights_sig: str | None = None  # same, for the session_flights list
         self.aircraft: str | None = None     # sim aircraft last written to sessions.aircraft
+        self.provenance: tuple | None = None  # (aircraft profile, sim adapter, MAVIS version) last written
 
 
 class MavisBridge:
@@ -293,6 +294,21 @@ class MavisBridge:
                 await conn.execute("update sessions set aircraft = $2 "
                                    "where id = $1 and coalesce(aircraft, '') = ''", session_id, aircraft)
             cur.aircraft = aircraft
+
+        # where the data came from (db/schema_schools.sql): the aircraft profile the SOP
+        # matched, MAVIS's sim adapter (msfs / replay / mock) and MAVIS's version.
+        # Each is filled once, when first known, and never overwritten.
+        prov = ((state.get("sop") or {}).get("aircraft_id"), state.get("sim_adapter"), state.get("app_version"))
+        if any(prov) and prov != cur.provenance:
+            try:
+                async with db.acquire() as conn:
+                    await conn.execute(
+                        "update sessions set aircraft_profile = coalesce(aircraft_profile, $2), "
+                        "sim_adapter = coalesce(sim_adapter, $3), mavis_version = coalesce(mavis_version, $4) "
+                        "where id = $1", session_id, *(str(v) if v else None for v in prov))
+                cur.provenance = prov
+            except asyncpg.UndefinedColumnError:     # schema_schools.sql not applied
+                cur.provenance = prov
 
         fields = map_telemetry_fields(state)
         if fields is not None and not cur.ended:
