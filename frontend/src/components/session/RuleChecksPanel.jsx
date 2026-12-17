@@ -5,6 +5,7 @@ import { useAuth } from "../../auth/AuthContext.jsx";
 import IncidentView from "./IncidentView.jsx";
 import { sopApi } from "../../sop/sopApi.js";
 import { QUEUE_DONE_URL, SUBMIT_EVENT, reviewUrl } from "./queue.js";
+import { FocusEditor, FocusLine } from "./Focus.jsx";
 
 // SOP / handbook rule checks of one session (MAVIS sop/evaluate.py, stored by
 // sop/results.py; instructor verdicts via backend/app/routers/rule_results.py).
@@ -97,13 +98,14 @@ export function RuleChecksChip({ evaluation, missing, onClick }) {
 // seenShare / flushSeen: in the queue, how much of the flight has been shown (useSeenTracker.js);
 // what's been shown is sent before signing off, so the saved share is up to date.
 function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playFrom, flightStartMs, queueOpenedAt = null,
-  checklistLeft = null, seenShare = null, flushSeen = null }) {
+  checklistLeft = null, seenShare = null, flushSeen = null, traineeId = null }) {
   const { user } = useAuth() || {};
   const nav = useNavigate();
   const isInstructor = user && (user.role === "instructor" || user.role === "admin");
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [comment, setComment] = useState("");
+  const [focus, setFocus] = useState([]);      // new focus goals, set with the sign-off (Focus.jsx)
 
   useEffect(() => {
     setComment(evaluation?.instructor_comment || "");
@@ -117,7 +119,7 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
     try {
       await flushSeen?.();
       await api.signOffRules(sessionId, {
-        signed_off: true, comment, via: inQueue ? "queue" : "review",
+        signed_off: true, comment, via: inQueue ? "queue" : "review", focus,
         review_seconds: inQueue ? Math.round((Date.now() - queueOpenedAt) / 1000) : null,
       });
       await goOn();
@@ -200,6 +202,7 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
       <div className="rc-head">
         <h2>SOP rule checks</h2>
       </div>
+      <FocusLine sessionId={sessionId} refreshKey={`${evaluation?.signed_off_at}|${results.map((r) => r.final_verdict).join("")}`} />
 
       {missing && !evaluation && (
         <div className="rc-empty">
@@ -328,6 +331,7 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
           <h3>Sign off</h3>
           <textarea rows={3} placeholder="Comment for the trainee (optional)" value={comment}
             onChange={(e) => setComment(e.target.value)} />
+          {isInstructor && <FocusEditor traineeId={traineeId} results={results} value={focus} onChange={setFocus} />}
           {inQueue && seenShare != null && (
             <div className="rc-muted rc-seen">Seen: {Math.round(seenShare * 100)} % of the flight while it played</div>
           )}

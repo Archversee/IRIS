@@ -11,6 +11,7 @@ import { api } from "../api/client.js";
 import { useAuth } from "../auth/AuthContext.jsx";
 import "./progress.css";
 import { AXIS, C, TOOLTIP } from "../palette.js";
+import { FocusCard } from "../components/session/Focus.jsx";
 
 const INSIGHT_TITLE = {
   improving: "Improving", persistent: "Keeps happening", regression: "Slipped back", forgetting: "Between lessons",
@@ -80,6 +81,7 @@ export default function Progress() {
             )
         )}
       </div>
+      {tab === "pilot" && name && <FocusCard name={name} canEdit={isInstructor} />}
       {tab === "pilot" && name && <PilotView name={name} />}
       {tab === "group" && isInstructor && <GroupView />}
     </>

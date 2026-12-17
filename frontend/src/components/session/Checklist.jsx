@@ -18,6 +18,10 @@ const VALUE = {
   agree: "Agree, a real breach", not_breach: "Not a breach",
   useful: "Useful", too_late: "Too late", too_early: "Too early", wrong: "Wrong", too_much: "Too much", unsure: "Couldn't tell",
   helpful: "Helpful", not_helpful: "Not helpful", noted: "Noted",
+  still_working: "Still working on it", achieved: "Achieved", reopen: "Reopen", leave_closed: "Leave closed",
+};
+const FOCUS_OUT = {
+  met: "met ✓", broken: "broken", not_applicable: "didn't come up in this flight",
 };
 const BREACH_REASON = { sim_glitch: "Sim glitch", asked_for_it: "I asked for it", limit_too_tight: "Limit too tight", other: "Other" };
 const CALLOUT_WHY = {
@@ -47,6 +51,7 @@ function titleOf(it) {
   if (it.kind === "callout") return `“${c.message || c.label || c.code}”`;
   if (it.kind === "debrief") return "The AI debrief";
   if (it.kind === "data") return c.text;
+  if (it.kind === "focus") return c.title;
   return c.title || c.text || "";
 }
 
@@ -75,7 +80,7 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
       setErr("");
       onLeft?.(d.left);
       // start on the first item still to answer
-      const first = d.items.findIndex((i) => i.answer == null);
+      const first = d.items.findIndex((i) => i.required && i.answer == null);
       setCur(first >= 0 ? first : 0);
     } catch (e) {
       setErr(e.detail || e.message);
@@ -123,8 +128,8 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
       onLeft?.(r.left);
       if (r.rules_changed) onRulesChanged?.();
       // on to the next item still to answer (after this one, then from the top)
-      const i = next.findIndex((x, k) => k > cur && x.answer == null);
-      const j = i >= 0 ? i : next.findIndex((x) => x.answer == null);
+      const i = next.findIndex((x, k) => k > cur && x.required && x.answer == null);
+      const j = i >= 0 ? i : next.findIndex((x) => x.required && x.answer == null);
       if (j >= 0) select(j, { seek: !replaying });
       setErr("");
     } catch (e) {
@@ -189,12 +194,17 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
           <li key={it.id} data-item={it.id}
             className={"cl-item is-" + it.kind + (i === cur ? " is-cur" : "") + (it.answer != null ? " is-answered" : "")}>
             <button type="button" onMouseDown={keepFocus} className="cl-item__head" onClick={() => select(i, { play: true })} aria-expanded={i === cur}>
-              <span className={"cl-kind is-" + it.kind + (it.reason === "near_miss" ? " is-near" : "")}>
+              <span className={"cl-kind is-" + it.kind + (it.reason === "near_miss" ? " is-near" : "")
+                + (it.kind === "focus" && !it.required ? " is-info" : "")}>
                 {it.kind === "breach" && it.reason === "near_miss" ? "Near miss" : KIND[it.kind]}
               </span>
               {it.t != null && <span className="cl-time">{mmss(toT(it.t))}</span>}
               <span className="cl-item__title">{titleOf(it)}</span>
               {it.answer != null && <span className="cl-answer">{VALUE[it.answer] || it.answer}</span>}
+              {it.kind === "focus" && it.reason === "rule" && (
+                <span className={"cl-answer" + (it.context?.outcome === "broken" ? " is-bad" : "")}>
+                  {FOCUS_OUT[it.context?.outcome] || ""}</span>
+              )}
             </button>
             {i === cur && (
               <div className="cl-item__body">
@@ -268,6 +278,27 @@ function VoiceLine({ v, toT }) {
 
 function Detail({ it, toT }) {
   const c = it.context || {};
+  if (it.kind === "focus") {
+    if (it.reason === "rule") {
+      return (
+        <div className="cl-detail">
+          <div>Set earlier, checked from “{c.rule_title}”: this flight {c.outcome === "broken" && c.breaches > 1
+            ? `broken ${c.breaches}×` : FOCUS_OUT[c.outcome] || c.outcome}.</div>
+          <div className="rc-muted">Met on {c.streak} of {c.needed} flights in a row so far (counted at sign-off). Nothing to answer.</div>
+        </div>
+      );
+    }
+    if (it.reason === "came_back") {
+      return (
+        <div className="cl-detail">
+          <div className="cl-near">Achieved{c.done_at ? ` on ${new Date(c.done_at).toLocaleDateString()}` : ""}, but “{c.rule_title}” was
+            broken again in this flight{c.breaches > 1 ? ` (${c.breaches}×)` : ""}.</div>
+          <div className="rc-muted">Reopen it: the trainee sees it in their focus again, counting from this flight.</div>
+        </div>
+      );
+    }
+    return <div className="cl-detail"><div>A goal set earlier: how is it going in this flight?</div></div>;
+  }
   if (it.kind === "breach") {
     return (
       <div className="cl-detail">

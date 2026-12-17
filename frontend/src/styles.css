@@ -641,3 +641,36 @@ tbody tr:hover td { background: var(--inset); }
 
 /* Sessions list: the time under "Last edited" */
 .sess-when { font-size: var(--fs-xs); }
+
+/* ---- Focus goals (components/session/Focus.jsx): Review's focus line + sign-off editor, Progress card ---- */
+.fg-dots { display: inline-flex; gap: 3px; margin-left: 8px; vertical-align: middle; }
+.fg-dots i { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--good); }
+.fg-dots i.is-on { background: var(--good); }
+.fg-text { font-weight: 600; }
+.fg-out { margin-left: 8px; color: var(--muted); font-size: var(--fs-sm); }
+.fg-out.is-good { color: var(--good); }
+.fg-out.is-bad { color: var(--danger); }
+.fg-line ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.fg-editor { margin: 8px 0 4px; display: flex; flex-direction: column; gap: 6px; }
+.fg-editor__label { font-weight: 600; font-size: var(--fs-sm); }
+.fg-editor ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-sm); }
+.fg-editor li { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.fg-new { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; color: var(--accent); }
+.fg-editor__add { display: flex; gap: 6px; flex-wrap: wrap; }
+.fg-editor__add select, .fg-editor__add input { font: inherit; font-size: var(--fs-sm); padding: 4px 8px; border-radius: 6px;
+  background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+.fg-editor__add input { flex: 1 1 160px; min-width: 0; }
+.fg-editor__add select { flex: 0 1 auto; max-width: 100%; }
+.fg-editor__hint { font-size: var(--fs-xs); }
+.fg-card h3 { margin-bottom: 8px; }
+.fg-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.fg-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fg-actions { margin-left: auto; display: inline-flex; gap: 4px; }
+.fg-actions button, .fg-reopen { padding: 2px 8px; font-size: var(--fs-sm); }
+.fg-meta { font-size: var(--fs-sm); }
+.fg-sub { margin: 14px 0 6px; font-size: var(--fs-md); color: var(--muted); }
+.fg-list--done { gap: 4px; }
+.fg-done { color: var(--good); font-weight: 700; }
+.cl-kind.is-focus { color: var(--accent); }
+.cl-kind.is-info { opacity: .75; }
+.cl-answer.is-bad { color: var(--danger); }

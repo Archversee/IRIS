@@ -1,6 +1,6 @@
 # Sign-off queue: design
 
-**Status:** steps 1–3 built (§10, §12, §13); the rest is design. Follows `docs/ML_DATA_FORMAT.md` (§10) and the school / provenance columns in `db/schema_schools.sql`.
+**Status:** steps 1–4 built (§10, §12–§14); step 5 is design. Follows `docs/ML_DATA_FORMAT.md` (§10) and the school / provenance columns in `db/schema_schools.sql`.
 
 **Decisions so far** (from the instructor's side):
 
@@ -310,7 +310,7 @@ Every model-picked item keeps `picked_by = 'model'` and `model_version`, and the
 | 1 | Queue page (list, grouping, admin view, badge, Run check), queue bar on Review, **sign off opens the next flight**, `signed_off_via` / `review_seconds` | M · **Done**: `db/schema_signoff.sql`, `backend/app/routers/signoff.py`, `frontend/src/pages/SignOff.jsx`, queue mode in `Review.jsx` / `RuleChecksPanel.jsx` |
 | 2 | Checklist: items, answers, required before sign-off, `review_items` / `review_actions` / `callout_ratings`, keyboard | L · **Done**: `backend/app/signoff.py` (+ `signoff_selftest.py`), checklist endpoints in `routers/signoff.py`, `frontend/src/components/session/Checklist.jsx` (§12) |
 | 3 | Guided replay: whole-flight strip, speed, pause at items, `review_views` / `seen_share` | M · **Done**: `useGuidedReplay.js`, `ReplayStrip.jsx`, `useSeenTracker.js`, view endpoints in `routers/signoff.py` (§13) |
-| 4 | Focus goals: set at sign-off; streak checked at each sign-off; "Your focus" card on Progress, focus line on Review, result in the checklist | M (IRIS only; MAVIS unchanged) |
+| 4 | Focus goals: set at sign-off; streak checked at each sign-off; "Your focus" card on Progress, focus line on Review, result in the checklist | M (IRIS only; MAVIS unchanged) · **Done**: `backend/app/focus.py` (+ `focus_selftest.py`), `routers/focus.py`, `components/session/Focus.jsx` (§14) |
 | 5 | Sign-off stats card on Progress | S |
 
 Step 1 on its own makes the daily sign-off quicker to get through. Step 2 is where the labels come from. Steps 2 and 3 can be built in parallel.
@@ -347,3 +347,15 @@ What the code does, including the choices made while building it:
 - **Seen** (`useSeenTracker.js`): every stretch the playhead runs through while playing, at any speed, is sent in batches (every 5 s and whenever playback stops) to `review_views`. A step counts as watched when it's about as far as the time that passed × the speed; a seek moves further, so a jump isn't counted as seen. Earlier visits to the flight count too. The share for whoever signs off is saved as `flight_evaluations.seen_share` (shown in the Sign off box as "Seen: N % of the flight while it played"). It's a fact about the review, not a gate.
 - **Rating an item moves the video on with the checklist:** rated while its moment plays, while paused for it, or after looking at an answered one again, the video carries on at the speed it was going before to the next item -- the one the checklist moved to. From then on it only stops at items from there onward: an earlier one still to answer whose moment overlaps (a callout cut off by the one just rated) isn't gone back to; it stays in the checklist to click. Going back before it by hand, or "Replay whole flight", stops at earlier items again.
 - **While stopping at items drives the video** (playing, or paused for an answer), moving on to the next item after an answer doesn't move the video. Clicking the replay controls doesn't take the keyboard focus, so 1–6, Space and Enter keep working.
+
+## 14. As built: step 4 (focus goals)
+
+- **Setting them:** in the Sign off box (queue or not, instructors, flights with a pilot account): the trainee's open goals (each can be closed), and **new ones**, up to 3 per sign-off: typed in, or linked to a rule broken in this flight (picked from a list). They're saved with the sign-off and count from the trainee's next flight on.
+- **A goal linked to a rule** (`app/focus.py`) is checked at each later flight's sign-off from the rule's final verdict (the instructor's override wins), in any lesson where the rule applies: met counts, broken starts the count again, a flight where the rule didn't come up is skipped. Met on **3 flights in a row** -> achieved. The count is always worked out again from the per-flight checks, so taking a sign-off back (or signing off again after an override) keeps it right; flights signed off out of order count in flight order.
+- **A typed goal** is asked on each later flight's checklist: *Still working on it* / *Achieved*.
+- **Came back:** an achieved rule-linked goal whose rule is broken on a later flight: that flight's checklist asks *Reopen* / *Leave closed* (required, like any item). Reopened, it's open again and counts afresh from that flight; *Leave closed* is recorded and asked again only if it's broken on a later flight too.
+- **The checklist** starts with the focus goals. A rule-linked one shows this flight's result and needs no answer (it isn't counted in "N of M answered"); typed and came-back ones need an answer.
+- **Review:** "Focus from earlier flights" at the top of the SOP rule checks pane, for the trainee and the instructor: each goal that applied to this flight and how it went (met ✓ / broken 2× / didn't come up / achieved earlier, broken again), with progress dots.
+- **Progress:** "Your focus" (instructors: "<name>'s focus") above the trainee's charts: open goals with progress ("met on 2 flights in a row · 1 more to go"), who set them and when, how many times reopened; the achieved ones with the date. Instructors can mark a goal achieved, close it, or reopen an achieved one. Not shown in MAVIS's lessons.
+- **Access:** a trainee sees only their own goals; an instructor their trainees'; an admin anyone's. Only the trainee's instructor (or an admin) changes a goal by hand.
+- **Self-test:** `python -m app.focus_selftest` (from `backend/`).

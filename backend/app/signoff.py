@@ -28,6 +28,7 @@ from typing import Any
 from .progress import _goal, callout_label, callout_responses
 from .incidents import _num, _t
 from .voice import CUT_BY, clips_for
+from . import focus
 
 log = logging.getLogger(__name__)
 
@@ -55,13 +56,20 @@ ANSWERS = {
     "callout": ("useful", "too_late", "too_early", "wrong", "too_much", "unsure"),
     "debrief": ("helpful", "not_helpful"),
     "data": ("noted",),
-    "focus": ("still_working", "achieved", "reopen", "leave_closed"),     # step 4
+    "focus": ("still_working", "achieved", "reopen", "leave_closed"),     # by reason: FOCUS_ANSWERS
 }
+# a focus goal's item (app/focus.py): a rule-linked goal is checked by itself (shown, no answer
+# needed); a typed one asks; an achieved goal whose mistake came back asks whether to reopen it
+FOCUS_ANSWERS = {"rule": (), "typed": ("still_working", "achieved"), "came_back": ("reopen", "leave_closed")}
+
+
+def answers_for(kind: str, reason: str | None) -> tuple:
+    return FOCUS_ANSWERS.get(reason or "", ()) if kind == "focus" else ANSWERS.get(kind, ())
 BREACH_REASONS = ("sim_glitch", "asked_for_it", "limit_too_tight", "other")
 
-# display order: warnings about the data first, then rules to assess, then the flight's
-# moments in time order, then the debrief
-_GROUP = {"data": 0, "focus": 1, "rule_assess": 2, "breach": 3, "callout": 3, "debrief": 4}
+# display order: the trainee's focus goals first (how this flight went for them), warnings about
+# the data, rules to assess, the flight's moments in time order, then the debrief
+_GROUP = {"focus": 0, "data": 1, "rule_assess": 2, "breach": 3, "callout": 3, "debrief": 4}
 
 
 # ---------------------------------------------------------------- pure
@@ -221,7 +229,7 @@ def pick_items(results: list[dict], rules_by_id: dict, strictness: str | None, c
 
 
 def sort_key(it: dict) -> tuple:
-    """Data warnings, rules to assess, the flight's moments in time order, the debrief."""
+    """Focus goals, data warnings, rules to assess, the flight's moments in time order, the debrief."""
     return (_GROUP.get(it["kind"], 9), it.get("t") if it.get("t") is not None else 0.0,
             (it.get("context") or {}).get("title") or "", it.get("id") or 0)
 
@@ -319,11 +327,11 @@ async def _insert(conn, session_id, evaluation_id, items: list[dict]) -> list[in
         iid = await conn.fetchval(
             "insert into review_items (session_id, evaluation_id, item_key, kind, rule_result_id, violation_idx, "
             "coaching_event_id, summary_id, t, reason, required, priority, picked_by, context) "
-            "values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true,$11,$12,$13) "
+            "values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$14,$11,$12,$13) "
             "on conflict (evaluation_id, item_key) do nothing returning id",
             session_id, evaluation_id, it["key"], it["kind"], it.get("rule_result_id"), it.get("violation_idx"),
             it.get("coaching_event_id"), it.get("summary_id"), it.get("t"), it["reason"], it["priority"],
-            it["picked_by"], json.dumps(it.get("context") or {}))
+            it["picked_by"], json.dumps(it.get("context") or {}), it.get("required", True))
         if iid is not None:
             new.append(iid)
     return new
@@ -338,6 +346,7 @@ async def ensure_items(conn, session_id) -> dict | None:
         return None
     have = await conn.fetchval("select count(*) from review_items where evaluation_id=$1", ev["id"])
     summary = await _latest_summary(conn, session_id)
+    await _focus_items(conn, session_id, ev["id"])     # every time: a goal's result follows overrides
     if have:
         if summary is not None:        # the debrief is often written after the flight was first opened
             await _insert(conn, session_id, ev["id"],
@@ -359,6 +368,32 @@ async def ensure_items(conn, session_id) -> dict | None:
         await _insert(conn, session_id, ev["id"], items)
         await _carry_over(conn, session_id, ev["id"])
     return ev
+
+
+async def _focus_items(conn, session_id, evaluation_id) -> None:
+    """The trainee's focus goals for this flight, first on the checklist (step 4): added when
+    missing, and their result brought up to date (it follows the rules' final verdicts)."""
+    try:
+        goals = await focus.for_flight(conn, session_id)
+    except Exception:          # focus tables not created yet
+        return
+    for g in goals:
+        if g["rule_title"] and g["outcome"] == "came_back":
+            reason = "came_back"
+        elif g["rule_title"]:
+            reason = "rule"
+        elif g["status"] == "open" or g["outcome"] in ("still_working", "achieved"):
+            reason = "typed"
+        else:
+            continue
+        ctx = {"goal_id": g["id"], "title": g["text"], "text": g["text"], "rule_title": g["rule_title"],
+               "outcome": g["outcome"], "breaches": g["breaches"], "streak": g["streak"], "needed": g["needed"],
+               "done_at": g["done_at"], "set_at": g["set_at"]}
+        it = {"key": f"focus:{g['id']}", "kind": "focus", "t": None, "reason": reason, "picked_by": "rule",
+              "priority": _GROUP["focus"], "required": reason != "rule", "context": ctx}
+        if not await _insert(conn, session_id, evaluation_id, [it]):
+            await conn.execute("update review_items set context=$3 where evaluation_id=$1 and item_key=$2",
+                               evaluation_id, it["key"], json.dumps(ctx))
 
 
 async def _carry_over(conn, session_id, evaluation_id) -> None:
@@ -407,7 +442,7 @@ async def list_items(conn, evaluation_id) -> list[dict]:
         for k in ("created_at", "answered_at"):
             if d.get(k) is not None:
                 d[k] = d[k].isoformat()
-        d["answers"] = list(ANSWERS.get(d["kind"], ()))
+        d["answers"] = list(answers_for(d["kind"], d["reason"]))
         out.append(d)
     out.sort(key=sort_key)
     return out

@@ -8,7 +8,7 @@ because it knows who is signed in and their role.
 
   GET   /sessions/{id}/rule-results            latest check (whoever may see the flight: app/access.py)
   PATCH /rule-results/{id}                     instructor: {instructor_verdict, instructor_note}
-  POST  /sessions/{id}/rule-results/sign-off   instructor: {signed_off, comment, via, review_seconds}
+  POST  /sessions/{id}/rule-results/sign-off   instructor: {signed_off, comment, via, review_seconds, focus}
   GET   /users/{id}/rule-strictness            the trainee's strictness preset
   PUT   /users/{id}/rule-strictness            admin, or the trainee's own instructor: {strictness | null}
 """
@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import access, db
+from .. import focus
 from .. import signoff as checklist
 from ..auth import current_user
 
@@ -153,6 +154,8 @@ class SignOffIn(BaseModel):
     # after another; 'review' = the Sign off button on a flight opened from Sessions
     via: str = "review"
     review_seconds: float | None = Field(default=None, ge=0, le=86400)   # queue: opened -> signed off
+    # focus goals for the trainee's next flights (app/focus.py): [{text, rule_title?}]
+    focus: list[dict] = Field(default_factory=list, max_length=10)
 
 
 @router.post("/sessions/{session_id}/rule-results/sign-off")
@@ -186,6 +189,12 @@ async def sign_off(session_id: UUID, body: SignOffIn, user: dict = Depends(requi
             except asyncpg.UndefinedTableError:
                 share = None
             await _record_account(conn, "flight_evaluations", "seen_share", ev["id"], share)
+            try:    # focus goals: how this flight went for the earlier ones, and the new ones set now
+                async with conn.transaction():
+                    await focus.check_flight(conn, session_id)
+                    await focus.create(conn, session_id, user, body.focus)
+            except asyncpg.UndefinedTableError:
+                log.warning("focus goals: tables missing -- run db/schema_signoff.sql (IRIS applies it at startup)")
         else:
             row = await conn.fetchrow("""
                 update flight_evaluations set signed_off_by=null, signed_off_at=null
@@ -194,6 +203,10 @@ async def sign_off(session_id: UUID, body: SignOffIn, user: dict = Depends(requi
             await _record_account(conn, "flight_evaluations", "signed_off_via", ev["id"], None)
             await _record_account(conn, "flight_evaluations", "review_seconds", ev["id"], None)
             await _record_account(conn, "flight_evaluations", "seen_share", ev["id"], None)
+            try:
+                await focus.uncheck_flight(conn, session_id)
+            except asyncpg.UndefinedTableError:
+                pass
     return _row(row)
 
 

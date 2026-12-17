@@ -163,7 +163,8 @@ export default function Review() {
         <RuleChecksPanel sessionId={id} evaluation={rules.evaluation} missing={rules.missing} reload={loadRules}
           seekTo={timeline.seekTo} playFrom={timeline.playFrom} flightStartMs={timeline.flightStartMs}
           queueOpenedAt={inQueue ? queue.openedAt : null} checklistLeft={inQueue ? checklistLeft : null}
-          seenShare={inQueue ? seen.share : null} flushSeen={inQueue ? seen.flush : null} />
+          seenShare={inQueue ? seen.share : null} flushSeen={inQueue ? seen.flush : null}
+          traineeId={summary?.session?.pilot_user_id || null} />
       </div>
       {inQueue && (
         <div id="rev-dock-checklist" className={"rev-dock__slot" + (flash === "checklist" ? " is-flash" : "")}>

@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from . import access, auth, db, deleted_sessions, eye_clock, incident_explain, mavis_bridge, recordings, schools, videos, voice
 from .config import settings
 from .routers import (accounts, adapter, aoi_zones, analytics, capture, data, debrief, incidents, ingest, leaderboard, progress,
-                      routes, rule_results, sessions, signoff, stream, workload)
+                      routes, rule_results, sessions, signoff, focus as focus_routes, stream, workload)
 
 os.makedirs(settings.video_dir, exist_ok=True)
 
@@ -81,6 +81,7 @@ app.include_router(eye_clock.router)
 app.include_router(incidents.router)
 app.include_router(progress.router)
 app.include_router(signoff.router)
+app.include_router(focus_routes.router)
 app.include_router(voice.router, dependencies=[Depends(access.viewer)])
 app.include_router(debrief.router)
 app.include_router(workload.router, dependencies=[Depends(access.viewer)])

@@ -109,3 +109,45 @@ begin
     create index if not exists review_views_session on review_views (session_id, user_id);
 end
 $$;
+
+-- =====================================================================
+--  Sign-off queue, step 4: focus goals (docs/SIGNOFF_QUEUE.md §5.4-5.5; backend/app/focus.py)
+--  Set at a flight's sign-off for the trainee's next flights; a goal linked to a rule is
+--  achieved once the rule is met on 3 flights in a row (where it applies).
+-- =====================================================================
+do $$
+begin
+    if to_regclass('flight_evaluations') is null then
+        return;
+    end if;
+    create table if not exists focus_goals (
+        id             bigint generated always as identity primary key,
+        trainee_id     uuid not null references users(id) on delete cascade,
+        set_on_session uuid not null references sessions(id) on delete cascade,
+        set_on_at      timestamptz not null,          -- when that flight was flown: later flights count
+        count_from_at  timestamptz not null,          -- flights after this count (moves on a reopen)
+        set_by_id      uuid references users(id) on delete set null,
+        text           text not null,
+        rule_title     text,                          -- linked rule (by title: rule ids change when a set is edited)
+        status         text not null default 'open' check (status in ('open', 'achieved', 'closed')),
+        streak         int not null default 0,        -- flights in a row the linked rule was met (skips where it didn't apply)
+        done_at        timestamptz,
+        done_by_id     uuid references users(id) on delete set null,   -- null = achieved by the streak
+        reopened       int not null default 0,        -- times reopened after the mistake came back
+        created_at     timestamptz not null default now()
+    );
+    create index if not exists focus_goals_trainee on focus_goals (trainee_id, status);
+
+    -- how each later flight went for each goal (rule-linked: written at that flight's sign-off;
+    -- typed / came back: the checklist answer)
+    create table if not exists focus_goal_checks (
+        goal_id      bigint not null references focus_goals(id) on delete cascade,
+        session_id   uuid not null references sessions(id) on delete cascade,
+        outcome      text not null check (outcome in ('met', 'broken', 'not_applicable', 'still_working', 'achieved',
+                                                      'came_back_reopened', 'came_back_left_closed')),
+        breaches     int,
+        at           timestamptz not null default now(),
+        primary key (goal_id, session_id)
+    );
+end
+$$;

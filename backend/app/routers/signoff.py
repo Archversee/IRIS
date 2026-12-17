@@ -261,9 +261,10 @@ async def items(session_id: UUID, user: dict = Depends(require_instructor)):
             rows = await checklist.list_items(conn, ev["id"]) if ev else []
     except asyncpg.UndefinedTableError as e:
         raise _missing_tables(e)
-    answered = sum(1 for r in rows if r["answer"] is not None)
-    return {"evaluation_id": str(ev["id"]) if ev else None, "items": rows, "total": len(rows),
-            "answered": answered, "left": sum(1 for r in rows if r["required"] and r["answer"] is None)}
+    req = [r for r in rows if r["required"]]          # a rule-linked focus goal is shown, not asked
+    return {"evaluation_id": str(ev["id"]) if ev else None, "items": rows, "total": len(req),
+            "answered": sum(1 for r in req if r["answer"] is not None),
+            "left": sum(1 for r in req if r["answer"] is None)}
 
 
 class AnswerIn(BaseModel):
@@ -284,8 +285,10 @@ async def answer(item_id: int, body: AnswerIn, user: dict = Depends(require_inst
         raise HTTPException(404, "No such checklist item")
     await access.check(it["session_id"], user)
     kind = it["kind"]
-    if body.value not in checklist.ANSWERS.get(kind, ()):
-        raise HTTPException(400, f"A {kind} item takes one of: {', '.join(checklist.ANSWERS.get(kind, ()))}")
+    allowed = checklist.answers_for(kind, it["reason"])
+    if body.value not in allowed:
+        raise HTTPException(400, f"This {kind} item takes one of: {', '.join(allowed)}" if allowed
+                            else "This item needs no answer")
     reason = body.reason if kind == "breach" and body.value == "not_breach" else None
     if reason is not None and reason not in checklist.BREACH_REASONS:
         raise HTTPException(400, f"reason must be one of {', '.join(checklist.BREACH_REASONS)}")
@@ -312,13 +315,43 @@ async def answer(item_id: int, body: AnswerIn, user: dict = Depends(require_inst
             elif kind == "debrief" and it["summary_id"] is not None:
                 await conn.execute("update flight_summaries set rating=$2, rated_by=$3, rated_at=now() where id=$1",
                                    it["summary_id"], body.value, _who(user))
+            elif kind == "focus":
+                await _answer_focus(conn, it, body.value, user)
         if rules_changed and it["rule_result_id"] is not None:
             await _record_account(conn, "rule_results", "reviewed_by_id", it["rule_result_id"], user.get("id"))
         rows = await checklist.list_items(conn, it["evaluation_id"])
     item = next((r for r in rows if r["id"] == item_id), None)
-    return {"item": item, "rules_changed": rules_changed,
-            "answered": sum(1 for r in rows if r["answer"] is not None),
-            "left": sum(1 for r in rows if r["required"] and r["answer"] is None)}
+    req = [r for r in rows if r["required"]]
+    return {"item": item, "rules_changed": rules_changed, "total": len(req),
+            "answered": sum(1 for r in req if r["answer"] is not None),
+            "left": sum(1 for r in req if r["answer"] is None)}
+
+
+async def _answer_focus(conn, it, value: str, user: dict) -> None:
+    """A focus goal's answer (app/focus.py): achieved / still working on a typed goal; reopen /
+    leave closed on one whose mistake came back. Recorded as this flight's check of the goal."""
+    ctx = checklist._j(it["context"]) or {}
+    gid = ctx.get("goal_id")
+    if gid is None:
+        return
+    outcome = {"still_working": "still_working", "achieved": "achieved", "reopen": "came_back_reopened",
+               "leave_closed": "came_back_left_closed"}[value]
+    await conn.execute(
+        "insert into focus_goal_checks (goal_id, session_id, outcome) values ($1,$2,$3) "
+        "on conflict (goal_id, session_id) do update set outcome=excluded.outcome, at=now()",
+        gid, it["session_id"], outcome)
+    if value == "achieved":
+        await conn.execute("update focus_goals set status='achieved', done_at=now(), done_by_id=$2 where id=$1",
+                           gid, user.get("id"))
+    elif value == "still_working":
+        await conn.execute("update focus_goals set status='open', done_at=null, done_by_id=null "
+                           "where id=$1 and rule_title is null", gid)
+    elif value == "reopen":
+        # counts afresh from this flight (the one it came back on)
+        await conn.execute(
+            "update focus_goals set status='open', streak=0, done_at=null, done_by_id=null, reopened=reopened+1, "
+            "count_from_at=(select coalesce(started_at, created_at) from sessions where id=$2) where id=$1",
+            gid, it["session_id"])
 
 
 NOT_BREACH_NOTE = "Checklist: not a breach"
