@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client.js";
 import { useSessionData } from "../components/session/useSessionData.js";
 import LoadingBar from "../components/session/LoadingBar.jsx";
@@ -11,6 +11,8 @@ import RegionPieCard from "../components/session/RegionPieCard.jsx";
 import RuleChecksPanel, { RuleChecksChip } from "../components/session/RuleChecksPanel.jsx";
 import DebriefPanel, { DebriefChip, useDebriefJob } from "../components/session/DebriefPanel.jsx";
 import { PopoutPortal, popOut, putBack, usePopout } from "../components/session/DockPopout.jsx";
+import { reviewUrl } from "../components/session/queue.js";
+import { useAuth } from "../auth/AuthContext.jsx";
 import "./review.css";
 
 // The docked column's width, as a share of the page (the CSS clamps it, see
@@ -28,6 +30,12 @@ function loadDockFrac() {
 export default function Review() {
   const { id } = useParams();
   const nav = useNavigate();
+  const { user } = useAuth() || {};
+  const isInstructor = user && (user.role === "instructor" || user.role === "admin");
+  // opened from the Sign-off queue: where this flight is in it, and sign-off opens the next one
+  const [searchParams] = useSearchParams();
+  const inQueue = searchParams.get("queue") === "1" && isInstructor;
+  const queue = useQueuePosition(inQueue ? id : null);
   const { err, summary, flight, flightLoaded, loadProgress, screens, timeline, scanPath, liveState, regionPie } =
     useSessionData({ id, live: false });
   // SOP rule checks, the AI debrief and the incidents sit in a column docked
@@ -119,7 +127,8 @@ export default function Review() {
       </div>
       <div id="rev-dock-rules" className={"rev-dock__slot" + (flash === "rules" ? " is-flash" : "")}>
         <RuleChecksPanel sessionId={id} evaluation={rules.evaluation} missing={rules.missing} reload={loadRules}
-          seekTo={timeline.seekTo} playFrom={timeline.playFrom} flightStartMs={timeline.flightStartMs} />
+          seekTo={timeline.seekTo} playFrom={timeline.playFrom} flightStartMs={timeline.flightStartMs}
+          queueOpenedAt={inQueue ? queue.openedAt : null} />
       </div>
     </>
   );
@@ -132,6 +141,7 @@ export default function Review() {
           Sessions/Analytics/AOI Zones now that this view is embedded. */}
       <div className="rev-main">
         <div className="rev-titlebar">
+          {inQueue && <QueueBar id={id} queue={queue} />}
           <h1>{summary.session.name}</h1>
           <span className="sub">{summary.session.aircraft || "aircraft n/a"} · {summary.session.sim_source || "sim n/a"}</span>
           <span className="spacer" />
@@ -191,5 +201,42 @@ export default function Review() {
       )}
 
     </div>
+  );
+}
+
+// Where this flight is in the Sign-off queue (the waiting flights, in the order
+// they're reviewed), and when it was opened (saved with the sign-off).
+function useQueuePosition(id) {
+  const [order, setOrder] = useState(null);
+  const openedAt = useRef(Date.now()).current;
+  useEffect(() => {
+    if (!id) return undefined;
+    let alive = true;
+    api.signoffQueue().then((q) => alive && setOrder(q.order || [])).catch(() => alive && setOrder([]));
+    return () => { alive = false; };
+  }, [id]);
+  const i = order ? order.indexOf(id) : -1;
+  return {
+    openedAt, loaded: order != null, total: order?.length || 0, index: i,
+    prev: i > 0 ? order[i - 1] : null,
+    next: order && i >= 0 && i < order.length - 1 ? order[i + 1] : null,
+  };
+}
+
+function QueueBar({ queue }) {
+  const nav = useNavigate();
+  return (
+    <span className="rev-queue" aria-label="Sign-off queue">
+      <Link to="/signoff" className="rev-queue__back" title="Back to the Sign-off queue">← Queue</Link>
+      {queue.loaded && (
+        <span className="rev-queue__pos">
+          {queue.index >= 0 ? `${queue.index + 1} of ${queue.total}` : "not in the queue"}
+        </span>
+      )}
+      <button type="button" className="secondary rev-queue__nav" disabled={!queue.prev}
+        onClick={() => nav(reviewUrl(queue.prev))} title="The flight before this one in the queue">‹</button>
+      <button type="button" className="secondary rev-queue__nav" disabled={!queue.next}
+        onClick={() => nav(reviewUrl(queue.next))} title="Skip to the next flight in the queue without signing this one off">›</button>
+    </span>
   );
 }

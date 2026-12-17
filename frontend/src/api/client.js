@@ -37,6 +37,13 @@ async function req(path, opts = {}) {
   return res.json();
 }
 
+// ?a=1&b=2 from an object, leaving out empty values
+function query(params) {
+  const q = Object.entries(params).filter(([, v]) => v != null && v !== "")
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+  return q ? `?${q}` : "";
+}
+
 const json = (method, body) => ({
   method,
   headers: { "Content-Type": "application/json" },
@@ -198,6 +205,10 @@ export const api = {
     req(`/rule-results/${resultId}/incidents/${index}/explain${winQuery(win)}`, { method: "POST" }),
   setRuleVerdict: (resultId, body) => req(`/rule-results/${resultId}`, json("PATCH", body)),
   signOffRules: (id, body) => req(`/sessions/${id}/rule-results/sign-off`, json("POST", body)),
+  // Sign-off queue (backend app/routers/signoff.py): flights waiting for an instructor
+  signoffQueue: (params = {}) => req(`/signoff/queue${query(params)}`),
+  signoffNext: (after, days) => req(`/signoff/next${query({ after, days })}`),
+  signoffCount: () => req("/signoff/count"),
   getRuleStrictness: (userId) => req(`/users/${userId}/rule-strictness`),
   setRuleStrictness: (userId, strictness) => req(`/users/${userId}/rule-strictness`, json("PUT", { strictness })),
 };

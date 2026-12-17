@@ -5,6 +5,7 @@ import SettingsPanel from "./SettingsPanel.jsx";
 import { RoleTag, ROLE_LABELS, useAuth } from "../auth/AuthContext.jsx";
 import { HomeIcon, PlaneIcon, BookIcon, PulseIcon, ListIcon, ReviewIcon, GearIcon, UsersIcon, UploadIcon, ChecklistIcon, PodiumIcon, TrendIcon, TargetIcon, ToolsIcon, ChevronIcon, HelpIcon } from "./SidebarIcons.jsx";
 import { useTour } from "../tour/TourProvider.jsx";
+import { api } from "../api/client.js";
 
 // The app's one main menu: MAVIS (live -- flying and coaching, the only
 // thing that ever starts a session or logs anything) grouped separately
@@ -12,7 +13,7 @@ import { useTour } from "../tour/TourProvider.jsx";
 // already created, whether in progress or finished). Live Monitor is a
 // pure viewer with no start/stop control of its own now, so it lives under
 // IRIS even though what it shows is live. IRIS has two tabs: Live Monitor, and
-// Review with Sessions and Progress as its sub tabs.
+// Review with Sessions, Sign-off (instructors) and Progress as its sub tabs.
 // Curriculum's lesson tree nests directly under that one link, not the
 // whole section, so it doesn't read as if it belongs under Free Flight.
 // Curriculum defaults to Preflight & Cockpit (the walk-around) rather than
@@ -40,9 +41,11 @@ const SECTIONS = [
     links: [
       { to: "/monitor", path: "/monitor", label: "Live Monitor", icon: <PulseIcon /> },
       // Review: a group link (goes to Sessions) with Sessions and Progress as its sub tabs
-      { to: "/sessions", label: "Review", icon: <ReviewIcon />, also: ["/sessions", "/progress"],
+      { to: "/sessions", label: "Review", icon: <ReviewIcon />, also: ["/sessions", "/progress", "/signoff"],
         children: [
           { to: "/sessions", path: "/sessions", label: "Sessions", icon: <ListIcon /> },
+          // instructors' daily queue of flights to sign off; the badge counts them
+          { to: "/signoff", path: "/signoff", label: "Sign-off", icon: <ChecklistIcon />, roles: SOP_ROLES, badge: "signoff" },
           { to: "/progress", path: "/progress", label: "Progress", icon: <TrendIcon /> },
         ] },
     ],
@@ -79,8 +82,25 @@ function loadWidth() {
   }
 }
 
+// Flights waiting for sign-off (instructors and admins): checked once a minute,
+// and again whenever the page changes (a sign-off on Review lowers it).
+const COUNT_EVERY_MS = 60000;
+function useSignoffCount(enabled, pathname) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let alive = true;
+    const load = () => api.signoffCount().then((d) => alive && setN(d.waiting || 0)).catch(() => {});
+    load();
+    const t = setInterval(load, COUNT_EVERY_MS);
+    return () => { alive = false; clearInterval(t); };
+  }, [enabled, pathname]);
+  return enabled ? n : 0;
+}
+
 export default function Sidebar() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const inQueue = pathname.endsWith("/review") && new URLSearchParams(search).get("queue") === "1";
   const [width, setWidth] = useState(loadWidth);
   const [dragging, setDragging] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -93,6 +113,7 @@ export default function Sidebar() {
   const initials = (displayName.match(/\b\w/g) || ["?"]).slice(0, 2).join("").toUpperCase();
   const lastExpanded = useRef(width > COLLAPSED_W ? width : DEFAULT_W);
   const collapsed = width < COLLAPSE_BELOW;
+  const waiting = useSignoffCount(SOP_ROLES.includes(user.role), pathname);
 
   useEffect(() => {
     if (dragging) return;
@@ -173,11 +194,19 @@ export default function Sidebar() {
                 )}
                 {link.children && (
                   <div className="sidebar__sublinks">
-                    {link.children.map((c) => (
-                      <NavLink key={c.to} to={c.to} className="sidebar__link sidebar__sublink"
-                        title={collapsed ? c.label : undefined}>
+                    {link.children.filter((c) => !c.roles || c.roles.includes(user.role)).map((c) => (
+                      <NavLink key={c.to} to={c.to}
+                        // a flight opened from the Sign-off queue (Review ?queue=1) belongs to Sign-off, not Sessions
+                        className={({ isActive }) => "sidebar__link sidebar__sublink"
+                          + ((c.badge === "signoff" ? isActive || inQueue : isActive && !inQueue) ? " active" : "")}
+                        title={collapsed ? c.label + (c.badge && waiting ? ` (${waiting} waiting)` : "") : undefined}>
                         {c.icon}
                         <span className="sidebar__text">{c.label}</span>
+                        {c.badge === "signoff" && waiting > 0 && (
+                          <span className="sidebar__badge" title={`${waiting} flight${waiting === 1 ? "" : "s"} waiting for sign-off`}>
+                            {waiting > 99 ? "99+" : waiting}
+                          </span>
+                        )}
                       </NavLink>
                     ))}
                   </div>

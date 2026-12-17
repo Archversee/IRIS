@@ -8,7 +8,7 @@ because it knows who is signed in and their role.
 
   GET   /sessions/{id}/rule-results            latest check (whoever may see the flight: app/access.py)
   PATCH /rule-results/{id}                     instructor: {instructor_verdict, instructor_note}
-  POST  /sessions/{id}/rule-results/sign-off   instructor: {signed_off, comment}
+  POST  /sessions/{id}/rule-results/sign-off   instructor: {signed_off, comment, via, review_seconds}
   GET   /users/{id}/rule-strictness            the trainee's strictness preset
   PUT   /users/{id}/rule-strictness            admin, or the trainee's own instructor: {strictness | null}
 """
@@ -59,12 +59,13 @@ def _who(user: dict) -> str:
     return user.get("full_name") or user.get("username") or "instructor"
 
 
-async def _record_account(conn, table: str, column: str, key, user_id) -> None:
-    """Also keep WHICH account gave the verdict / sign-off (db/schema_schools.sql):
-    the name in reviewed_by / signed_off_by changes when the account is renamed,
-    the id doesn't. Best effort: skipped if the column isn't there yet."""
+async def _record_account(conn, table: str, column: str, key, value) -> None:
+    """Extra facts about a verdict / sign-off, kept in columns added later: WHICH account
+    gave it (db/schema_schools.sql: the name in reviewed_by / signed_off_by changes when
+    the account is renamed, the id doesn't), and how it was signed off (db/schema_signoff.sql).
+    Best effort: skipped if the column isn't there yet."""
     try:
-        await conn.execute(f"update {table} set {column}=$2 where id=$1", key, user_id)
+        await conn.execute(f"update {table} set {column}=$2 where id=$1", key, value)
     except asyncpg.UndefinedColumnError:
         log.warning("%s.%s missing -- run db/schema_schools.sql (IRIS applies it at startup)", table, column)
 
@@ -147,6 +148,10 @@ async def set_verdict(result_id: int, body: VerdictIn, user: dict = Depends(requ
 class SignOffIn(BaseModel):
     signed_off: bool = True
     comment: str | None = Field(default=None, max_length=4000)
+    # where it was signed off (db/schema_signoff.sql): 'queue' = the Sign-off page, one flight
+    # after another; 'review' = the Sign off button on a flight opened from Sessions
+    via: str = "review"
+    review_seconds: float | None = Field(default=None, ge=0, le=86400)   # queue: opened -> signed off
 
 
 @router.post("/sessions/{session_id}/rule-results/sign-off")
@@ -163,11 +168,16 @@ async def sign_off(session_id: UUID, body: SignOffIn, user: dict = Depends(requi
                  where id=$1 returning signed_off_by, signed_off_at, instructor_comment""",
                 ev["id"], _who(user), (body.comment or "").strip() or None)
             await _record_account(conn, "flight_evaluations", "signed_off_by_id", ev["id"], user.get("id"))
+            await _record_account(conn, "flight_evaluations", "signed_off_via", ev["id"],
+                                  body.via if body.via in ("review", "queue") else "review")
+            await _record_account(conn, "flight_evaluations", "review_seconds", ev["id"], body.review_seconds)
         else:
             row = await conn.fetchrow("""
                 update flight_evaluations set signed_off_by=null, signed_off_at=null
                  where id=$1 returning signed_off_by, signed_off_at, instructor_comment""", ev["id"])
             await _record_account(conn, "flight_evaluations", "signed_off_by_id", ev["id"], None)
+            await _record_account(conn, "flight_evaluations", "signed_off_via", ev["id"], None)
+            await _record_account(conn, "flight_evaluations", "review_seconds", ev["id"], None)
     return _row(row)
 
 

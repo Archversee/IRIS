@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from . import access, auth, db, deleted_sessions, eye_clock, incident_explain, mavis_bridge, recordings, schools, videos
 from .config import settings
 from .routers import (accounts, adapter, aoi_zones, analytics, capture, data, debrief, incidents, ingest, leaderboard, progress,
-                      routes, rule_results, sessions, stream, workload)
+                      routes, rule_results, sessions, signoff, stream, workload)
 
 os.makedirs(settings.video_dir, exist_ok=True)
 
@@ -42,6 +42,7 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).warning("leaderboard schema not applied: %s", e)
     # last: needs users, sessions.pilot_user_id and the rule-check tables to exist
     await schools.ensure_schema()  # schools; school / aircraft profile / sim adapter on flights; who signed off (id)
+    await signoff.ensure_schema()  # how each flight was signed off (Sign-off queue: via, review_seconds)
     # Background WS client into MAVIS -- reconnects on its own if MAVIS
     # isn't up yet/goes away, so this never blocks IRIS's own startup or
     # crashes the app when MAVIS is offline. See docs/INTEGRATION_PLAN.md §1b.
@@ -78,6 +79,7 @@ app.include_router(recordings.router)
 app.include_router(eye_clock.router)
 app.include_router(incidents.router)
 app.include_router(progress.router)
+app.include_router(signoff.router)
 app.include_router(debrief.router)
 app.include_router(workload.router, dependencies=[Depends(access.viewer)])
 

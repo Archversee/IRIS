@@ -1,8 +1,10 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../api/client.js";
 import { useAuth } from "../../auth/AuthContext.jsx";
 import IncidentView from "./IncidentView.jsx";
+import { sopApi } from "../../sop/sopApi.js";
+import { QUEUE_DONE_URL, reviewUrl } from "./queue.js";
 
 // SOP / handbook rule checks of one session (MAVIS sop/evaluate.py, stored by
 // sop/results.py; instructor verdicts via backend/app/routers/rule_results.py).
@@ -88,7 +90,10 @@ export function RuleChecksChip({ evaluation, missing, onClick }) {
   );
 }
 
-function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playFrom, flightStartMs }) {
+// queueOpenedAt: set when the flight was opened from the Sign-off queue (Review ?queue=1):
+// when it was opened (ms). Signing off then opens the next waiting flight, and the
+// flight is checked against its rules by itself if it hasn't been yet.
+function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playFrom, flightStartMs, queueOpenedAt = null }) {
   const { user } = useAuth() || {};
   const nav = useNavigate();
   const isInstructor = user && (user.role === "instructor" || user.role === "admin");
@@ -100,17 +105,48 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
     setComment(evaluation?.instructor_comment || "");
   }, [evaluation?.id, evaluation?.instructor_comment]);
 
-  // Signing off finishes this flight's review: back to Sessions to pick the next one.
+  const inQueue = queueOpenedAt != null;
+  // Signing off finishes this flight's review. From the Sign-off queue: straight on to the
+  // next waiting flight (or back to the queue when none is left); otherwise back to Sessions.
   const signOff = async () => {
     setBusy("Signing…"); setErr("");
     try {
-      await api.signOffRules(sessionId, { signed_off: true, comment });
-      nav("/sessions");
+      await api.signOffRules(sessionId, {
+        signed_off: true, comment, via: inQueue ? "queue" : "review",
+        review_seconds: inQueue ? Math.round((Date.now() - queueOpenedAt) / 1000) : null,
+      });
+      await goOn();
     } catch (e) {
       setErr(e.detail || e.message || String(e));
       setBusy("");
     }
   };
+  const goOn = async () => {
+    if (!inQueue) { nav("/sessions"); return; }
+    const { next } = await api.signoffNext(sessionId).catch(() => ({ next: null }));
+    nav(next ? reviewUrl(next.id) : QUEUE_DONE_URL);
+  };
+
+  // Not checked against its rules yet: ask MAVIS to check it (the queue does it by itself, once)
+  const [checking, setChecking] = useState("");
+  const autoChecked = useRef(false);
+  const runCheck = async () => {
+    setChecking("Checking…"); setErr("");
+    try {
+      await sopApi.evaluate(sessionId, {});
+      setChecking("");
+      await reload();
+    } catch (e) {
+      setChecking("");
+      setErr(`Couldn't check this flight: ${e.message || e}`);
+    }
+  };
+  useEffect(() => {
+    if (inQueue && missing && !evaluation && isInstructor && !autoChecked.current) {
+      autoChecked.current = true;
+      runCheck();
+    }
+  }, [inQueue, missing, evaluation, isInstructor]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toT = (epoch) => (flightStartMs ? epoch - flightStartMs / 1000 : 0);
   const [incident, setIncident] = useState(null);     // {resultId, index}: the ±30 s view
@@ -154,6 +190,12 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
         <div className="rc-empty">
           This flight hasn't been checked against its rules yet.
           <div className="rc-muted">The results show here once MAVIS has checked it.</div>
+          {isInstructor && (
+            <button className="rc-btn" style={{ marginTop: 8 }} disabled={!!checking} onClick={runCheck}
+              title="Ask MAVIS to check this flight against its SOP rules (MAVIS must be running)">
+              {checking || "Run check"}
+            </button>
+          )}
         </div>
       )}
 
@@ -273,13 +315,17 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
             onChange={(e) => setComment(e.target.value)} />
           <div className="rc-row">
             <button className="rc-btn primary" disabled={!!busy} onClick={signOff}
-              title="Save the sign-off and go back to Sessions to review the next flight">
-              {busy === "Signing…" ? busy : evaluation.signed_off_at ? "Update sign-off" : "Sign off results"}
+              title={inQueue ? "Save the sign-off and open the next flight waiting for sign-off"
+                : "Save the sign-off and go back to Sessions to review the next flight"}>
+              {busy === "Signing…" ? busy
+                : inQueue ? (evaluation.signed_off_at ? "Update sign-off & next ›" : "Sign off & next ›")
+                : evaluation.signed_off_at ? "Update sign-off" : "Sign off results"}
             </button>
             {evaluation.signed_off_at && (
-              <button className="rc-btn" disabled={!!busy} onClick={() => nav("/sessions")}
-                title="Back to Sessions without changing the sign-off">
-                Go back
+              <button className="rc-btn" disabled={!!busy} onClick={() => (inQueue ? goOn() : nav("/sessions"))}
+                title={inQueue ? "The next flight waiting for sign-off, without changing this sign-off"
+                  : "Back to Sessions without changing the sign-off"}>
+                {inQueue ? "Next ›" : "Go back"}
               </button>
             )}
           </div>

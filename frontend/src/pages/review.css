@@ -1279,3 +1279,10 @@
 .db-prev { margin-top: 8px; font-size: var(--fs-md); }
 .db-raw { margin-top: 8px; font-size: var(--fs-sm); }
 .db-raw pre { max-height: 260px; overflow: auto; background: var(--rev-bg); padding: 8px; border-radius: 6px; white-space: pre-wrap; }
+
+/* Review in queue mode: the queue bar inside the title bar (Review.jsx) */
+.rev-queue { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; font-size: var(--fs-sm); }
+.rev-queue a, .rev-queue button { font-size: var(--fs-sm); }
+.rev-queue__back { color: var(--accent); text-decoration: none; font-weight: 600; }
+.rev-queue__pos { color: var(--muted); white-space: nowrap; }
+.rev-queue__nav { padding: 2px 8px; }
