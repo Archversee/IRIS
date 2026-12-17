@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import access, auth, db, deleted_sessions, eye_clock, incident_explain, mavis_bridge, recordings, schools, videos
+from . import access, auth, db, deleted_sessions, eye_clock, incident_explain, mavis_bridge, recordings, schools, videos, voice
 from .config import settings
 from .routers import (accounts, adapter, aoi_zones, analytics, capture, data, debrief, incidents, ingest, leaderboard, progress,
                       routes, rule_results, sessions, signoff, stream, workload)
@@ -36,6 +36,7 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).warning("rule results schema not applied: %s", e)
     await deleted_sessions.ensure_schema()  # so the bridge never brings a discarded session back
     await mavis_bridge.ensure_schema()  # flight_events (MAVIS event start/end times)
+    await voice.ensure_schema()  # voice_clips: MAVIS's voice kept with the flight (Review plays it back)
     try:
         await leaderboard.ensure_schema()  # leaderboard_entries + its circuit/aircraft/expert columns
     except Exception as e:  # e.g. sessions table not created yet -- never block startup
@@ -80,6 +81,7 @@ app.include_router(eye_clock.router)
 app.include_router(incidents.router)
 app.include_router(progress.router)
 app.include_router(signoff.router)
+app.include_router(voice.router, dependencies=[Depends(access.viewer)])
 app.include_router(debrief.router)
 app.include_router(workload.router, dependencies=[Depends(access.viewer)])
 

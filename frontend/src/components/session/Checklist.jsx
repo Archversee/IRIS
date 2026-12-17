@@ -21,7 +21,7 @@ const VALUE = {
 };
 const BREACH_REASON = { sim_glitch: "Sim glitch", asked_for_it: "I asked for it", limit_too_tight: "Limit too tight", other: "Other" };
 const CALLOUT_WHY = {
-  ignored: "no response", late: "the rule broke anyway", burst: "3+ callouts within 30 s",
+  ignored: "no response", late: "the rule broke anyway", burst: "3+ callouts within 30 s", cut: "cut off by another line",
   random: "picked at random", few: "",
 };
 const CLIP_BEFORE_S = 10;     // a moment is shown from 10 s before it
@@ -179,7 +179,7 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
             </button>
             {i === cur && (
               <div className="cl-item__body">
-                <Detail it={it} />
+                <Detail it={it} toT={toT} />
                 <div className="cl-tools">
                   {it.t != null && (
                     <button type="button" onMouseDown={keepFocus} className="rc-linkbtn" onClick={() => playFrom(Math.max(0, toT(it.t) - CLIP_BEFORE_S))}>
@@ -222,7 +222,27 @@ export default function Checklist({ sessionId, flightStartMs, seekTo, playFrom, 
   );
 }
 
-function Detail({ it }) {
+// How a callout was actually said (backend app/voice.py, app/signoff.py voice_of): when it was
+// first heard and how much later the other devices played it; cut off, after how long, by what.
+function VoiceLine({ v, toT }) {
+  if (!v) return <div className="rc-muted">No recording of MAVIS's voice for this flight: timed from the transcript.</div>;
+  if (v.status === "not_said") {
+    return <div className="cl-near">Never heard: cut off before it started{v.cut_by_label ? ` by “${v.cut_by_label}”` : ""}.</div>;
+  }
+  const devs = Object.entries(v.devices || {}).sort((a, b) => a[1] - b[1]);
+  const later = devs.slice(1).map(([d, t]) => `${d.split("-")[0]} ${(t - devs[0][1]).toFixed(1)} s later`);
+  return (
+    <>
+      <div>Heard at {mmss(toT(v.heard_t))}{devs.length ? ` on the ${devs[0][0].split("-")[0]}` : ""}
+        {later.length > 0 && <span className="rc-muted"> ({later.join(", ")})</span>}</div>
+      {v.status === "cut" && (
+        <div className="cl-near">Cut off after {v.played_s} s of {v.dur_s} s{v.cut_by_label ? ` by “${v.cut_by_label}”` : ""}.</div>
+      )}
+    </>
+  );
+}
+
+function Detail({ it, toT }) {
   const c = it.context || {};
   if (it.kind === "breach") {
     return (
@@ -249,6 +269,7 @@ function Detail({ it }) {
     const why = (it.reason || "").split(",").map((r) => CALLOUT_WHY[r]).filter(Boolean);
     return (
       <div className="cl-detail">
+        <VoiceLine v={c.voice} toT={toT} />
         <div>
           Response: {c.reaction_s != null ? `a control input after ${c.reaction_s} s` : "no control input within 10 s"}
           {" · "}fixed it: {c.helped == null ? "can't tell" : c.helped ? "yes, within 15 s" : "no"}

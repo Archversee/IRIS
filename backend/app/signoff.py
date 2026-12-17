@@ -4,9 +4,11 @@ flight that need the instructor's answer before it's signed off from the queue.
   rule_assess  a rule only the instructor can judge (to assess: unmeasurable, no data, not tested)
   breach       a broken rule's moment: every one of a `warning` rule, and every near miss
                (the worst point past the limit by NEAR_MISS_FRAC of the tolerance or less)
-  callout      a MAVIS callout that was ignored, came before a breach anyway (late), or was
-               part of a burst; plus RANDOM_CALLOUTS picked at random from the rest (all of
-               them when the flight had ALL_CALLOUTS_UP_TO or fewer)
+  callout      a MAVIS callout that was ignored, came before a breach anyway (late), was
+               part of a burst, or was cut off by a more urgent line (or never said); plus
+               RANDOM_CALLOUTS picked at random from the rest (all of them when the flight
+               had ALL_CALLOUTS_UP_TO or fewer). With MAVIS's voice kept (app/voice.py) a
+               callout's time is when the trainee heard it, not when MAVIS decided to say it.
   debrief      the AI debrief, when it has numbers it couldn't back up or nobody rated it yet
   data         the eye tracker missing, covering under EYE_COVERAGE_MIN of the flight, or its
                clock not measured
@@ -25,6 +27,7 @@ from typing import Any
 
 from .progress import _goal, callout_label, callout_responses
 from .incidents import _num, _t
+from .voice import CUT_BY, clips_for
 
 log = logging.getLogger(__name__)
 
@@ -151,6 +154,8 @@ def flag_callouts(calls: list[dict], violations: list[dict], seed: str) -> list[
                 break
         if any(sum(1 for t in ts if s <= t <= s + BURST_S) >= BURST_N for s in ts if s <= c["t"] <= s + BURST_S):
             reasons.append("burst")
+        if (c.get("voice") or {}).get("status") in ("cut", "not_said"):
+            reasons.append("cut")
         picked.append((c, reasons, follow))
     flagged = [(c, rs, f) for c, rs, f in picked if rs]
     rest = [(c, rs, f) for c, rs, f in picked if not rs]
@@ -167,7 +172,7 @@ def flag_callouts(calls: list[dict], violations: list[dict], seed: str) -> list[
             "reason": ",".join(reasons), "picked_by": "random" if reasons in (["random"], ["few"]) else "rule",
             "context": {"code": c.get("code"), "label": callout_label(c.get("code") or ""), "message": c.get("message"),
                         "phase": c.get("phase"), "reaction_s": c.get("reaction_s"), "helped": c.get("helped"),
-                        "breach_followed": follow},
+                        "breach_followed": follow, "voice": c.get("voice")},
         })
     return out
 
@@ -251,12 +256,35 @@ async def _callouts(conn, session_id) -> list[dict]:
     fl = [dict(r) for r in rows]
     for r in fl:
         r["_t"] = _t(r["ts"])
+    clips = await clips_for(conn, session_id)
     out = []
     for c in calls:         # one at a time, so each answer keeps its coaching event's id
-        res = callout_responses(fl, [c])
+        v = voice_of(clips, _t(c["ts"]))
+        # heard later than MAVIS decided to say it (queue, synthesis, the tablet): time it from then
+        res = callout_responses(fl, [c | {"ts": v["heard_t"]} if v and v.get("heard_t") else c])
         if res:
-            out.append(res[0] | {"id": c["id"], "code": c["code"], "data": c["data"], "message": c["message"]})
+            out.append(res[0] | {"id": c["id"], "code": c["code"], "data": c["data"], "message": c["message"],
+                                 "voice": v})
     return out
+
+
+def voice_of(clips: list[dict], line_t: float) -> dict | None:
+    """How a transcript line was actually said (app/voice.py clip_view rows): when it was first
+    heard (and on which devices), whether it was cut off, after how long and by what. None when
+    the flight has no voice clips (recorded before they were kept, or text only)."""
+    mine = [c for c in clips if c.get("line_t") is not None and abs(c["line_t"] - line_t) < 0.01
+            and c.get("status") != "text_only"]
+    if not mine:
+        return None
+    heard = [c for c in mine if c["status"] != "not_said" and c.get("t") is not None]
+    first = heard[0] if heard else None
+    cut = next((c for c in mine if c["status"] in ("cut", "not_said")), None)
+    status = "not_said" if not heard else ("cut" if cut else "said")
+    by = cut.get("cut_by") if cut else None
+    return {"heard_t": first["t"] if first else None, "devices": first.get("heard") if first else {},
+            "status": status, "played_s": round(sum(c["played_s"] for c in mine), 1),
+            "dur_s": round(sum(c["dur_s"] or 0 for c in mine), 1),
+            "cut_by": by, "cut_by_label": CUT_BY.get(by) or (callout_label(by) if by else None)}
 
 
 async def _data_quality(conn, session_id, ev: dict) -> dict:

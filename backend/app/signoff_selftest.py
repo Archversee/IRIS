@@ -93,6 +93,23 @@ def main() -> int:
                         [{"t0": T0 + 5, "metric": "bank", "title": "Bank"}], "s3")
     check("SOP_RULE callout matched by its metric", any(c["coaching_event_id"] == 1 and "late" in c["reason"] for c in sop), sop)
 
+    # ---- MAVIS's voice: a cut-off callout is asked about; how it was said
+    from .signoff import voice_of
+    vc = flag_callouts([call(1, 0) | {"voice": {"status": "cut"}}, call(2, 400), call(3, 800), call(4, 1200)], [], "s6")
+    check("cut-off callout flagged", any(c["coaching_event_id"] == 1 and "cut" in c["reason"] for c in vc), vc)
+    clips = [{"line_t": T0, "t": T0 + 0.8, "status": "cut", "played_s": 1.2, "dur_s": 2.5, "cut_by": "BANK_STEEP",
+              "heard": {"pc-1": T0 + 0.8, "tablet-2": T0 + 1.8}},
+             {"line_t": T0, "t": None, "status": "not_said", "played_s": 0.0, "dur_s": 0.0, "cut_by": "BANK_STEEP"},
+             {"line_t": T0 + 50, "t": T0 + 50.2, "status": "said", "played_s": 2.0, "dur_s": 2.0}]
+    v = voice_of(clips, T0)
+    check("voice: heard first on the PC, cut by bank", v["heard_t"] == T0 + 0.8 and v["status"] == "cut"
+          and v["cut_by_label"] == "Bank too steep" and v["played_s"] == 1.2 and len(v["devices"]) == 2, v)
+    check("voice: a line with no clips -> None", voice_of(clips, T0 + 10) is None)
+    check("voice: said in full", voice_of(clips, T0 + 50)["status"] == "said")
+    nv = voice_of([{"line_t": T0, "t": None, "status": "not_said", "played_s": 0.0, "dur_s": 0.0, "cut_by": "moved_on"}], T0)
+    check("voice: never said", nv["status"] == "not_said" and nv["heard_t"] is None
+          and nv["cut_by_label"] == "the lesson moving on", nv)
+
     # ---- debrief and data warnings
     it = pick_items([], {}, None, [], {"id": 7, "rating": None, "unsupported_numbers": []},
                     {"has_eye": True, "eye_coverage": 0.5, "clock_measured": False}, "s4")

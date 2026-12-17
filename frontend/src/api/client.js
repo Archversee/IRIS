@@ -211,6 +211,8 @@ export const api = {
   signoffCount: () => req("/signoff/count"),
   // the flight's checklist (made the first time it's opened from the queue), and one answer
   signoffItems: (id) => req(`/signoff/sessions/${id}/items`),
+  // MAVIS's voice kept with the flight (backend app/voice.py): clips with when they were heard / cut off
+  sessionVoice: (id) => req(`/sessions/${id}/voice`),
   answerItem: (itemId, body) => req(`/signoff/items/${itemId}/answer`, json("POST", body)),
   getRuleStrictness: (userId) => req(`/users/${userId}/rule-strictness`),
   setRuleStrictness: (userId, strictness) => req(`/users/${userId}/rule-strictness`, json("PUT", { strictness })),

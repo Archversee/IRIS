@@ -23,7 +23,7 @@ from uuid import UUID
 import asyncpg
 import websockets
 
-from . import db, deleted_sessions
+from . import db, deleted_sessions, voice
 from .config import settings
 from .routers import adapter, leaderboard
 from .routers.stream import ingest_external_sample
@@ -179,7 +179,7 @@ def map_scorecard_row(session_id: UUID, state: dict, sc: dict) -> tuple:
 
 class _SessionCursor:
     __slots__ = ("seen", "ended", "transcript_len", "last_scorecard_seq", "row_buffer", "events_sig", "flights_sig",
-                 "aircraft", "provenance")
+                 "aircraft", "provenance", "voice_sig", "voice_urls")
 
     def __init__(self):
         self.seen = False
@@ -200,6 +200,8 @@ class _SessionCursor:
         self.flights_sig: str | None = None  # same, for the session_flights list
         self.aircraft: str | None = None     # sim aircraft last written to sessions.aircraft
         self.provenance: tuple | None = None  # (aircraft profile, sim adapter, MAVIS version) last written
+        self.voice_sig: str | None = None     # this session's voice-log entries last written (app/voice.py)
+        self.voice_urls: set[str] = set()     # clip audio already being copied from MAVIS
 
 
 class MavisBridge:
@@ -327,6 +329,24 @@ class MavisBridge:
             cur.transcript_len = len(transcript)
             if events:
                 await db.copy_rows("coaching_events", COACHING_EVENT_COLUMNS, events)
+
+        # MAVIS's voice log: what it said, when each device heard it, what was cut off (app/voice.py).
+        # Entries change for a few seconds after they appear (devices report, a cut-off comes): upsert
+        # them whenever the log changes, and copy each new clip's audio while MAVIS still has it.
+        said = [e for e in state.get("voice_log") or [] if e.get("session_id") == raw_sid]
+        if said:
+            sig = json.dumps(said, sort_keys=True)
+            if sig != cur.voice_sig:
+                cur.voice_sig = sig
+                try:
+                    await voice.save_log(session_id, said)
+                except asyncpg.UndefinedTableError:      # voice_clips not created yet
+                    pass
+                for e in said:
+                    url = e.get("url")
+                    if url and url not in cur.voice_urls:
+                        cur.voice_urls.add(url)
+                        asyncio.create_task(voice.fetch(session_id, url, voice.mavis_http_base(self.ws_url)))
 
         flights = state.get("flights")
         if flights is not None:

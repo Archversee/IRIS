@@ -13,6 +13,7 @@ import Checklist from "../components/session/Checklist.jsx";
 import DebriefPanel, { DebriefChip, useDebriefJob } from "../components/session/DebriefPanel.jsx";
 import { PopoutPortal, popOut, putBack, usePopout } from "../components/session/DockPopout.jsx";
 import { reviewUrl } from "../components/session/queue.js";
+import { useMavisVoice } from "../components/session/useMavisVoice.js";
 import { useAuth } from "../auth/AuthContext.jsx";
 import "./review.css";
 
@@ -41,6 +42,9 @@ export default function Review() {
   const [checklistLeft, setChecklistLeft] = useState(null);
   const { err, summary, flight, flightLoaded, loadProgress, screens, timeline, scanPath, liveState, regionPie } =
     useSessionData({ id, live: false });
+  // MAVIS's voice, played in step with the playhead, and its captions over the OTW view
+  const voice = useMavisVoice({ id, flightStartMs: timeline.flightStartMs, curT: timeline.curT,
+    playing: timeline.playing, speed: timeline.speed });
   // SOP rule checks, the AI debrief and the incidents sit in a column docked
   // beside the videos -- always on screen, nothing to open. The title-bar
   // chips still summarise them; clicking one points at its section.
@@ -182,6 +186,14 @@ export default function Review() {
               Checklist {checklistLeft ? `${checklistLeft} left` : "✓"}
             </button>
           )}
+          {voice.hasAudio && (
+            <button type="button" className={"rc-chip" + (voice.on ? "" : " is-off")} style={{ whiteSpace: "nowrap" }}
+              onClick={() => voice.setOn((v) => !v)} aria-pressed={voice.on}
+              title={voice.silentForSpeed ? "MAVIS's voice is silent above 2× (captions still show)"
+                : voice.on ? "MAVIS's voice plays with the flight: click to mute" : "Click to hear MAVIS's voice with the flight"}>
+              {voice.on ? "🔊" : "🔇"} Voice{voice.silentForSpeed ? " (captions above 2×)" : ""}
+            </button>
+          )}
           <RuleChecksChip evaluation={rules.evaluation} missing={rules.missing}
             onClick={() => showDock("rules")} />
           <DebriefChip job={debriefJob} onClick={() => showDock("debrief")} />
@@ -192,7 +204,7 @@ export default function Review() {
           )}
         </div>
 
-        <ScreensPanel {...screens} fitGround />
+        <ScreensPanel {...screens} fitGround caption={voice.caption} />
         <SessionTimeline {...timeline} />
 
         <div className="rev-bottom rev-bottom--telemetry">

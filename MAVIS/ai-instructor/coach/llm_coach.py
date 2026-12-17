@@ -111,7 +111,7 @@ class Coach:
         self.options = {k: int(cfg[k]) for k in ("num_gpu", "num_thread", "num_ctx") if cfg.get(k) not in (None, "")}
         self.min_gap = cfg.get("min_speak_interval_s", 8)
         self.aircraft = aircraft
-        self.speak_fn = speak_fn          # async fn(text) -> plays TTS
+        self.speak_fn = speak_fn          # async fn(text, line_t=None) -> plays TTS
         self.transcript = transcript      # shared list for UI
         self.queue: asyncio.PriorityQueue = asyncio.PriorityQueue()
         self._speech_lock = asyncio.Lock()   # one voice at a time, never overlap
@@ -130,7 +130,7 @@ class Coach:
         self._speaking_rank: int | None = None   # rank of the line being spoken now
         self._speaking_phase: str | None = None  # the leg / step that line belongs to
         self._skip_gap = False                   # next line without the usual pause (new_phase)
-        self.interrupt = None   # fn() that cuts off the line being spoken (rt.stop_speech)
+        self.interrupt = None   # fn(reason) that cuts off the line being spoken (rt.stop_speech)
         self._speaking_task: dict | None = None  # the task line being spoken (TASK_LINES)
 
     @property
@@ -149,7 +149,7 @@ class Coach:
         if (r >= RANK_URGENT and self.interrupt and self._speaking_rank is not None
                 and r > self._speaking_rank):
             log.info("%s cuts off a less important line", ev.code)
-            self.interrupt()
+            self.interrupt(ev.code)             # the voice log keeps what cut it off
             task = self._speaking_task
             # a safety line cut off the step's instruction: say it again after
             # (a turn / roll-out call cutting in means they're already doing it)
@@ -187,7 +187,7 @@ class Coach:
         if (self.interrupt and self._speaking_rank is not None and self._speaking_rank < RANK_SAFETY
                 and self._speaking_phase not in (None, phase)):
             log.info("cut short: the lesson has moved on to %s", phase)
-            self.interrupt()
+            self.interrupt("moved_on")
             # the new leg's call goes now, no breathing gap (a line from the
             # queue: run() sets the gap; direct lines don't count toward it)
             self._skip_gap = self._working
@@ -323,7 +323,8 @@ class Coach:
                     self._speaking_task = {"text": text, "phase": phase,
                                            "tries": event.data.get("tries", 0) if code == "TASK_REPEAT" else 0}
                 try:
-                    await self.speak_fn(text)
+                    # line_t: which transcript line the spoken clips belong to (voice log -> IRIS)
+                    await self.speak_fn(text, line_t=entry["t"])
                 finally:
                     self._speaking_rank = None
                     self._speaking_phase = None

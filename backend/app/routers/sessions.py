@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .. import access, db, deleted_sessions, mavis_bridge, videos
+from .. import access, db, deleted_sessions, mavis_bridge, videos, voice
 from ..auth import current_user, optional_user
 from ..catalog import lesson_title
 from ..schemas import Session, SessionCreate, SessionUpdate
@@ -200,3 +200,4 @@ async def delete_session(session_id: UUID, user: dict = Depends(current_user)):
         raise HTTPException(404, "Session not found")
     await deleted_sessions.remember(session_id)
     videos.delete_files(files)
+    voice.delete_files(session_id)          # MAVIS's voice copied for Review (app/voice.py)

@@ -21,12 +21,21 @@ now (a clip leaves the list once it has had time to play), so a tablet that
 starts listening -- a lesson just started, the scorecard just closed -- plays
 everything in it. seq/url = the newest clip (old clients).
 Reading checklists use their own worker + cache so they never queue behind
-live coaching. No TTS engine: lines go to the log / transcript instead."""
+live coaching. No TTS engine: lines go to the log / transcript instead.
+
+The voice log (state["voice_log"], the newest VOICE_LOG_MAX clips) is what was
+actually said, for IRIS to keep with the flight and play back in Review: each
+sentence's audio, when it was due to start, when each listening device started
+playing it (POST /voice/heard, voice_heard() below), and whether a more urgent
+line cut it off -- when, by what, and which sentences were never said at all.
+Times are epoch seconds, the clock flight_data uses."""
 from __future__ import annotations
 import asyncio
 import concurrent.futures
 import logging
+import re
 import tempfile
+import time
 import wave
 from collections import OrderedDict
 from pathlib import Path
@@ -37,6 +46,9 @@ from voice.lipsync_live import LiveLipsync
 from voice.tts import TTS, split_sentences
 
 log = logging.getLogger("main")     # same logger name as before the move: log lines unchanged
+
+
+VOICE_LOG_MAX = 120     # clips kept in state["voice_log"] (IRIS copies them as they come)
 
 
 def _wav_seconds(path) -> float:
@@ -90,10 +102,42 @@ def build_speech(rt):
         rt.state["audio"] = {"gen": rt.speak_gen["n"], "clips": clips,
                              **({"seq": clips[-1]["seq"], "url": clips[-1]["url"]} if clips else {})}
 
-    def publish(url: str, until: float, video: str | None = None) -> None:
+    # ---- what was actually said (IRIS keeps it with the flight; see the docstring)
+    voice_log: list[dict] = []
+
+    def _wall(loop_t: float) -> float:
+        """MAVIS's loop clock -> epoch seconds (the flight data's clock)."""
+        return time.time() - (rt.loop.time() - loop_t)
+
+    def log_clip(seq: int | None, url: str | None, text: str, dur: float, start: float | None,
+                 line_t: float | None, status: str = "said", cut_by: str | None = None) -> None:
+        if seq is None:
+            tts_seq["n"] += 1             # a sentence never sent to the tablet still gets its own number
+            seq = tts_seq["n"]
+        voice_log.append({
+            "seq": seq, "gen": rt.speak_gen["n"], "session_id": rt.state.get("session_id"), "line_t": line_t,
+            "text": text, "url": url, "dur": round(dur, 3), "start_t": round(start, 3) if start is not None else None,
+            "heard": {}, "status": status, "cut_t": round(time.time(), 3) if status != "said" else None,
+            "cut_by": cut_by})
+        del voice_log[:-VOICE_LOG_MAX]
+        rt.state["voice_log"] = voice_log
+
+    def voice_heard(seq: int, device: str) -> None:
+        """A listening page (tablet, sim PC) started playing clip `seq`: when it heard it
+        (MAVIS's own clock, so a device whose clock is off doesn't matter)."""
+        device = re.sub(r"[^\w.-]", "", str(device or "device"))[:40] or "device"
+        now = round(time.time(), 3)
+        for e in reversed(voice_log):
+            if e["seq"] == seq:
+                e["heard"].setdefault(device, now)
+                return
+
+    def publish(url: str, until: float, video: str | None = None, *, text: str = "", dur: float = 0.0,
+                line_t: float | None = None) -> None:
         tts_seq["n"] += 1
         set_clips(current_clips(rt.loop.time())
                   + [{"seq": tts_seq["n"], "url": url, "until": until, **({"video": video} if video else {})}])
+        log_clip(tts_seq["n"], url, text, dur, _wall(until - dur), line_t)
 
     making: dict[str, asyncio.Future] = {}     # text -> its synthesis in progress (prewarm or a line)
 
@@ -173,7 +217,8 @@ def build_speech(rt):
     TTS_WAIT_S = 10.0         # how long the first line waits for a voice engine still loading
     tts_wait = {"gave_up": False}
 
-    async def speak(text: str):
+    async def speak(text: str, line_t: float | None = None):
+        """line_t: the transcript entry's time (llm_coach.say), so IRIS can tell which line each clip belongs to."""
         if rt.state.get("muted"):
             return
         gen = rt.speak_gen["n"]
@@ -204,7 +249,16 @@ def build_speech(rt):
                 t0 = rt.loop.time()
                 # when the tablet will be done with what it has (it plays clips back to back)
                 done_at = t0
+
+                def unsaid(i: int) -> None:
+                    """Cut off before these sentences were sent: never said (voice log)."""
+                    for rest in parts[i:]:
+                        log_clip(None, None, rest, 0.0, None, line_t, status="not_said", cut_by=last_cut.get("by"))
+
                 for i, part in enumerate(parts):
+                    if gen != rt.speak_gen["n"]:
+                        unsaid(i)
+                        return
                     clip = lipsync.lookup(part) if use_clips else None
                     if clip:
                         # a fixed sentence with its own clip: its WAV (what the lips were
@@ -213,12 +267,13 @@ def build_speech(rt):
                         if i == 0:
                             log.info("lip-sync clip -> tablet %s (%.1fs)", clip["video_url"], dur)
                         done_at = max(done_at, rt.loop.time()) + dur
-                        publish(clip["wav_url"], done_at, video=clip["video_url"])
+                        publish(clip["wav_url"], done_at, video=clip["video_url"], text=part, dur=dur, line_t=line_t)
                         continue
                     if use_clips:
                         lipsync.heard(part)
                     wav = await make_wav(part)       # the tablet is still playing the one before
                     if gen != rt.speak_gen["n"]:
+                        unsaid(i)
                         return
                     if wav is None:
                         log.warning("TTS synth failed. No audio: %s", part[:80])
@@ -226,6 +281,7 @@ def build_speech(rt):
                         continue
                     mp4 = await live_video(wav)      # (None at once when live lip-sync is off)
                     if gen != rt.speak_gen["n"]:
+                        unsaid(i)
                         return
                     dur = _wav_seconds(wav)
                     if i == 0:
@@ -233,7 +289,8 @@ def build_speech(rt):
                                  rt.loop.time() - t0, f", {len(parts)} parts" if len(parts) > 1 else "",
                                  ", lip-synced" if mp4 else "")
                     done_at = max(done_at, rt.loop.time()) + dur
-                    publish(f"/tts/{wav.name}", done_at, video=f"/tts/{mp4.name}" if mp4 else None)
+                    publish(f"/tts/{wav.name}", done_at, video=f"/tts/{mp4.name}" if mp4 else None,
+                            text=part, dur=dur, line_t=line_t)
                 # wait until the tablet has said it all, unless stop_speech() cuts it off: the
                 # coach's next line (and its "is something more urgent waiting" check) comes after
                 end = done_at + LAG_S
@@ -244,13 +301,28 @@ def build_speech(rt):
                     rt.loop.call_later(KEEP_S + 0.1, lambda: gen == rt.speak_gen["n"]
                                        and set_clips(current_clips(rt.loop.time())))
             else:
+                # voice.output sim_pc: played here and not cut off; the voice log keeps when
+                # and how long, without the audio (IRIS shows it as captions)
+                start = time.time()
                 await rt.loop.run_in_executor(None, rt.tts.speak, text)
+                log_clip(None, None, text, time.time() - start, start, line_t)
         finally:
             if gen == rt.speak_gen["n"]:
                 rt.state["speaking"] = False
 
-    def stop_speech():
+    last_cut: dict = {}
+
+    def stop_speech(reason: str | None = None):
+        """reason: what cut MAVIS off (the urgent line's code, 'moved_on'); None = stopped
+        (restart, quit, briefing cut short)."""
         lipsync.flush()                       # (only writes if a new sentence was heard)
+        # voice log: what was playing is cut off now; what was due after it is never said
+        now = time.time()
+        last_cut["by"] = reason or "stopped"
+        for e in voice_log:
+            if e["gen"] == rt.speak_gen["n"] and e["status"] == "said" and e["start_t"] is not None \
+                    and e["start_t"] + e["dur"] > now:
+                e.update(status="cut" if e["start_t"] < now else "not_said", cut_t=round(now, 3), cut_by=last_cut["by"])
         rt.speak_gen["n"] += 1
         rt.state["speaking"] = False
         # a new gen with nothing in it: the tablet stops what it's playing and drops its queue
@@ -288,5 +360,6 @@ def build_speech(rt):
     rt.speak = speak
     rt.prewarm_speech = prewarm_speech
     rt.stop_speech = stop_speech
+    rt.voice_heard = voice_heard
     rt.tts_dir = tts_dir
     rt.tts_pool = tts_pool

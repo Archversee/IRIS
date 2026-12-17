@@ -257,6 +257,7 @@ async def amain(cfg):
                "compare_reference": rt.compare_reference, "save_reference": rt.save_reference,
                "set_reference": rt.set_reference,
                "reading_say": rt.reading_say,
+               "voice_heard": rt.voice_heard,
                "instructor_unlock": rt.instructor_unlock,
                "instructor_lock": rt.instructor_lock,
                "instructor_rename": rt.instructor_rename,

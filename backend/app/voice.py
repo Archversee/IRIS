@@ -1,0 +1,194 @@
+"""MAVIS's voice, kept with the flight so Review can play it in step with the video.
+
+MAVIS publishes a voice log (state["voice_log"], MAVIS runtime/speech.py): each
+sentence it said -- its audio, when it was due to start, when each listening
+device (tablet, sim PC page) started playing it, and whether a more urgent line
+cut it off (when, by what) or it was never said at all. The bridge
+(mavis_bridge.py) copies the entries into voice_clips as they change, and the
+audio into <video_dir>/voice/<session id>/ (MAVIS keeps its WAVs only while it runs).
+
+  GET /sessions/{id}/voice   the flight's clips, for Review (who may see the flight: access.viewer)
+
+A flight recorded before this existed has no clips: its MAVIS lines come back as
+text only (from coaching_events), so Review can still show them as captions.
+Times are epoch seconds, the clock flight_data uses.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import shutil
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from fastapi import APIRouter
+
+from . import db
+from .config import settings
+from .progress import callout_label
+
+log = logging.getLogger(__name__)
+router = APIRouter(tags=["voice"])
+
+CUT_BY = {"moved_on": "the lesson moving on", "stopped": "MAVIS stopping"}   # else the code's callout label
+TEXT_ONLY_S_PER_CHAR = 1 / 14     # a line with no audio: shown for about as long as it takes to say
+FETCH_TIMEOUT_S = 10
+
+SCHEMA = """
+create table if not exists voice_clips (
+    session_id  uuid not null references sessions(id) on delete cascade,
+    seq         integer not null,           -- MAVIS's clip number (unique while MAVIS runs)
+    gen         integer,                    -- MAVIS's speech generation (bumped by each cut-off)
+    line_t      double precision,           -- the transcript line it belongs to (= coaching_events.ts)
+    text        text not null,              -- the sentence
+    url         text,                       -- where MAVIS served the audio (null: never sent / PC speakers)
+    file        text,                       -- the copy, relative to video_dir (null until fetched)
+    dur_s       real,                       -- the audio's length
+    start_t     double precision,           -- when MAVIS had it due to start
+    heard       jsonb not null default '{}',-- {device: when it started playing there}
+    heard_t     double precision,           -- the earliest of those
+    status      text not null,              -- said | cut | not_said
+    cut_t       double precision,           -- when it was cut off
+    cut_by      text,                       -- the code of the line that cut it off, 'moved_on', 'stopped'
+    updated_at  timestamptz not null default now(),
+    primary key (session_id, seq)
+);
+create index if not exists voice_clips_line on voice_clips (session_id, line_t)
+"""
+
+
+async def ensure_schema() -> None:
+    try:
+        async with db.acquire() as conn:
+            for stmt in (s.strip() for s in SCHEMA.split(";")):
+                if stmt:
+                    await conn.execute(stmt)
+    except Exception as e:      # sessions not created yet
+        log.warning("voice_clips not created: %s", e)
+
+
+def voice_dir(session_id) -> Path:
+    return Path(settings.video_dir) / "voice" / str(session_id)
+
+
+def delete_files(session_id) -> None:
+    shutil.rmtree(voice_dir(session_id), ignore_errors=True)
+
+
+def _num(v):
+    try:
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def rows_of(session_id: UUID, entries: list[dict]) -> list[tuple]:
+    """Pure: voice-log entries -> voice_clips rows (no file yet)."""
+    out = []
+    for e in entries:
+        if e.get("seq") is None or not e.get("text"):
+            continue
+        heard = {str(k)[:40]: _num(v) for k, v in (e.get("heard") or {}).items() if _num(v) is not None}
+        status = e.get("status") if e.get("status") in ("said", "cut", "not_said") else "said"
+        out.append((session_id, int(e["seq"]), e.get("gen"), _num(e.get("line_t")), str(e["text"])[:2000],
+                    e.get("url"), _num(e.get("dur")), _num(e.get("start_t")), json.dumps(heard),
+                    min(heard.values()) if heard else None, status, _num(e.get("cut_t")), e.get("cut_by")))
+    return out
+
+
+async def save_log(session_id: UUID, entries: list[dict]) -> None:
+    rows = rows_of(session_id, entries)
+    if not rows:
+        return
+    async with db.acquire() as conn:
+        await conn.executemany(
+            "insert into voice_clips (session_id, seq, gen, line_t, text, url, dur_s, start_t, heard, heard_t, status, "
+            "cut_t, cut_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) "
+            "on conflict (session_id, seq) do update set gen=excluded.gen, line_t=excluded.line_t, text=excluded.text, "
+            "url=excluded.url, dur_s=excluded.dur_s, start_t=excluded.start_t, heard=excluded.heard, "
+            "heard_t=excluded.heard_t, status=excluded.status, cut_t=excluded.cut_t, cut_by=excluded.cut_by, "
+            "updated_at=now()", rows)
+
+
+def mavis_http_base(ws_url: str) -> str:
+    """ws://host:6945/ws -> http://host:6945"""
+    p = urlsplit(ws_url)
+    return f"{'https' if p.scheme == 'wss' else 'http'}://{p.netloc}"
+
+
+def _download(url: str, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as r, open(tmp, "wb") as f:
+        shutil.copyfileobj(r, f)
+    os.replace(tmp, dest)
+
+
+async def fetch(session_id: UUID, url: str, base: str) -> None:
+    """Copy one clip's audio from MAVIS (it deletes its own copies when it closes) and point
+    every clip that used it at the copy. The same sentence said again reuses the same file."""
+    name = re.sub(r"[^\w.-]", "_", os.path.basename(urlsplit(url).path))[:120] or "clip.wav"
+    dest = voice_dir(session_id) / name
+    try:
+        if not dest.exists():
+            await asyncio.to_thread(_download, base + url, dest)
+    except Exception as e:
+        log.warning("voice: couldn't copy %s from MAVIS: %s", url, e)
+        return
+    rel = os.path.relpath(dest, settings.video_dir).replace(os.sep, "/")
+    async with db.acquire() as conn:
+        await conn.execute("update voice_clips set file=$3 where session_id=$1 and url=$2 and file is null",
+                           session_id, url, rel)
+
+
+def clip_view(r: dict) -> dict:
+    """A voice_clips row as Review needs it: when it was heard (earliest device, else when it
+    was due), how much of it was heard before a cut-off, and where to get the audio."""
+    start = r["heard_t"] if r["heard_t"] is not None else r["start_t"]
+    dur = round(r["dur_s"] or 0.0, 2)
+    played = dur
+    if r["status"] == "not_said":
+        played = 0.0
+    elif r["status"] == "cut" and r["cut_t"] is not None and start is not None:
+        played = max(0.0, min(dur, r["cut_t"] - start))
+    heard = json.loads(r["heard"]) if isinstance(r["heard"], str) else (r["heard"] or {})
+    by = r["cut_by"]
+    return {"seq": r["seq"], "line_t": r["line_t"], "text": r["text"], "t": start, "dur_s": dur,
+            "played_s": round(played, 2), "status": r["status"], "cut_t": r["cut_t"], "cut_by": by,
+            "cut_by_label": CUT_BY.get(by) or (callout_label(by) if by else None),
+            "heard": heard, "audio_url": f"{settings.public_base_url}/videos/{r['file']}" if r["file"] else None}
+
+
+async def clips_for(conn, session_id) -> list[dict]:
+    try:
+        rows = await conn.fetch("select * from voice_clips where session_id=$1 order by seq", session_id)
+    except Exception:          # table not created yet
+        return []
+    return [clip_view(dict(r)) for r in rows]
+
+
+@router.get("/sessions/{session_id}/voice")
+async def session_voice(session_id: UUID):
+    """The flight's voice clips; or, for a flight recorded without them, MAVIS's lines as text."""
+    async with db.acquire() as conn:
+        clips = await clips_for(conn, session_id)
+        if clips:
+            return {"source": "voice", "clips": clips}
+        try:
+            lines = await conn.fetch("select ts, message, code from coaching_events where session_id=$1 "
+                                     "and coalesce(who, 'instructor') = 'instructor' order by ts", session_id)
+        except Exception:      # coaching_events not created (CSV-only setup)
+            lines = []
+    out = []
+    for i, r in enumerate(lines):
+        t = r["ts"].timestamp()
+        dur = round(min(12.0, 0.8 + len(r["message"] or "") * TEXT_ONLY_S_PER_CHAR), 2)
+        out.append({"seq": i, "line_t": t, "text": r["message"], "t": t, "dur_s": dur, "played_s": dur,
+                    "status": "text_only", "cut_t": None, "cut_by": None, "cut_by_label": None, "heard": {},
+                    "audio_url": None})
+    return {"source": "transcript" if out else "none", "clips": out}
