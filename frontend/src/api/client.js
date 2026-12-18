@@ -77,6 +77,14 @@ async function reqWithProgress(path, onProgress) {
   return JSON.parse(await new Blob(chunks).text());
 }
 
+// a file from the API -> {blob, filename} (the name the server gave it)
+async function download(path, fallbackName) {
+  const res = await fetch(BASE + path, withAuth());
+  if (!res.ok) throw await httpError(res);
+  const cd = res.headers.get("content-disposition") || "";
+  return { blob: await res.blob(), filename: /filename="?([^";]+)"?/.exec(cd)?.[1] || fallbackName };
+}
+
 function winQuery(win) {
   if (!win) return "";
   const q = new URLSearchParams();
@@ -225,12 +233,9 @@ export const api = {
   // the silent early-warning test (backend/app/routers/ml.py): how the trend predictor would have done
   earlyWarning: (days) => req(`/ml/early-warning${query({ days })}`),
   // admins: training data (dataset A) as a zip -> {blob, filename}
-  mlExport: async (days) => {
-    const res = await fetch(BASE + `/ml/export${query({ days })}`, withAuth());
-    if (!res.ok) throw await httpError(res);
-    const cd = res.headers.get("content-disposition") || "";
-    return { blob: await res.blob(), filename: /filename="([^"]+)"/.exec(cd)?.[1] || "iris_dataset_a.zip" };
-  },
+  mlExport: (days) => download(`/ml/export${query({ days })}`, "iris_dataset_a.zip"),
+  // admins: everything recorded about the flights, anonymised (backend/app/ml_raw_export.py)
+  mlRawExport: (days, eye) => download(`/ml/raw-export${query({ days, eye })}`, "iris_flights.zip"),
   addSignoffViews: (id, body) => req(`/signoff/sessions/${id}/views`, json("POST", body)),
   answerItem: (itemId, body) => req(`/signoff/items/${itemId}/answer`, json("POST", body)),
   getRuleStrictness: (userId) => req(`/users/${userId}/rule-strictness`),

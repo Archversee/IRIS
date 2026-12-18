@@ -102,3 +102,4 @@
 .ew-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
   margin-top: 14px; font-size: var(--fs-sm); }
 .ew-export { display: flex; align-items: center; gap: 10px; }
+.ew-eye { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }

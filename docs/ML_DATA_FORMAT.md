@@ -259,3 +259,20 @@ Instructors see their trainees' flights; admins see everyone's. Admins also get 
 - Effects of Controls
 - Flight Familiarization
 - Steep Turns' medium (30°) turns
+
+**Full flight-data export** (admins, **Download all flight data** on the same card; `GET /ml/raw-export?days=0&eye=true`, `backend/app/ml_raw_export.py`). Everything recorded about the period's flights, in one zip with a README and `manifest.json`:
+- sessions, flight data, eye data (optional: it's most of the size), events
+- callouts and MAVIS's voice lines
+- rule checks and their violations
+- sign-off checklist answers and callout ratings, Review viewing, focus goals
+- workload, the silent test's runs and predictions, the trainees' baselines
+- AOI zones, and dataset A
+
+For studying the real data's shape and generating realistic made-up flights to test models on. Before export, the silent test is brought up to date. It's anonymised so the file can be shared:
+- accounts appear only as their `anon_id`
+- names in free text become `[name]`
+- what the trainee said to MAVIS is left out (the row and its time stay)
+- session names, notes, file names and paths, and the AI texts are left out
+
+Every export is recorded in `ml_exports` (dataset `raw`).
+

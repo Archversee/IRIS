@@ -7,6 +7,9 @@ ml/flightfeatures; docs/ML_DATA_FORMAT.md).
                                           (would-be warnings, breaches, how early)
   GET /ml/export?days=0                  admin: dataset A (one row per second per
                                           rule, with labels) as a zip: CSV + data card
+  GET /ml/raw-export?days=0&eye=true     admin: EVERYTHING recorded about the flights,
+                                          anonymised (app/ml_raw_export.py): raw flight + eye
+                                          data, rule checks, sign-off answers, the silent test
 
 Runs are made on demand: a flight with no run yet, or whose rule check changed
 since, is run when the card asks (oldest first, at most RUN_PER_CALL at a time;
@@ -19,15 +22,17 @@ import gzip
 import io
 import json
 import logging
+import os
 import statistics
 import zipfile
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
+from starlette.background import BackgroundTask
 
-from .. import access, db, mavis_bridge, ml_shadow
+from .. import access, db, mavis_bridge, ml_raw_export, ml_shadow
 from ..auth import require_admin
 from .rule_results import require_instructor
 
@@ -203,3 +208,39 @@ async def export(days: int = 0, user: dict = Depends(require_admin)):
         z.writestr("data_card.json", json.dumps(card, indent=2))
     return Response(out.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="iris_dataset_a_{stamp}.zip"'})
+
+
+@router.get("/ml/raw-export")
+async def raw_export(days: int = 0, eye: bool = True, training_rows: bool = True,
+                     user: dict = Depends(require_admin)):
+    """All flights in the period (the one MAVIS is flying now left out), anonymised, as one zip.
+    The silent early-warning test is brought up to date first, so its results are in it."""
+    since = _since(days)
+    async with db.acquire() as conn:
+        flights = await _flights(conn, user, since)
+    if not flights:
+        raise HTTPException(404, "No flights in this period")
+    for f in flights:                       # oldest first: each flight's baseline needs the ones before it
+        if not f["fresh"]:
+            try:
+                await ml_shadow.run(f["id"])
+            except Exception:
+                log.exception("shadow run of %s failed (exported without it)", f["id"])
+    path = ml_raw_export.temp_path()
+    filters = {"days": days, "eye": eye, "training_rows": training_rows}
+    try:
+        manifest = await ml_raw_export.write(path, [f["id"] for f in flights], eye=eye, training_rows=training_rows,
+                                             filters=filters)
+    except BaseException:
+        os.remove(path)
+        raise
+    async with db.acquire() as conn:
+        await conn.execute(
+            "insert into ml_exports (dataset, format_version, filters, row_counts, sessions, created_by_id, created_by) "
+            "values ('raw', $1, $2, $3, $4, $5, $6)", ml_raw_export.FORMAT, json.dumps(filters),
+            json.dumps(manifest["counts"]), [f["id"] for f in flights], user["id"],
+            user.get("full_name") or user.get("username"))
+    stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
+    return FileResponse(path, media_type="application/zip", filename=f"iris_flights_{stamp}.zip",
+                        background=BackgroundTask(os.remove, path))
+

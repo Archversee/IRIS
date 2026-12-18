@@ -15,7 +15,8 @@ export default function EarlyWarning({ isAdmin }) {
   const [days, setDays] = useState(30);
   const [d, setD] = useState(null);
   const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState("");          // which download is being prepared
+  const [withEye, setWithEye] = useState(true);
   const [exportMsg, setExportMsg] = useState("");
   useEffect(() => {
     let alive = true;
@@ -24,11 +25,11 @@ export default function EarlyWarning({ isAdmin }) {
     return () => { alive = false; };
   }, [days]);
 
-  async function download() {
-    setBusy(true);
+  async function download(which) {
+    setBusy(which);
     setExportMsg("");
     try {
-      const { blob, filename } = await api.mlExport(days);
+      const { blob, filename } = which === "all" ? await api.mlRawExport(days, withEye) : await api.mlExport(days);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = filename;
@@ -38,7 +39,7 @@ export default function EarlyWarning({ isAdmin }) {
     } catch (e) {
       setExportMsg(e.detail || e.message);
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
 
@@ -117,8 +118,16 @@ export default function EarlyWarning({ isAdmin }) {
         {isAdmin && (
           <span className="ew-export">
             {exportMsg && <span className="muted">{exportMsg}</span>}
-            <button type="button" className="secondary" onClick={download} disabled={busy}>
-              {busy ? "Preparing…" : "Download training data"}
+            <button type="button" className="secondary" onClick={() => download("rows")} disabled={!!busy}
+              title="Dataset A: one row per second per rule, with labels (CSV + data card)">
+              {busy === "rows" ? "Preparing…" : "Download training data"}
+            </button>
+            <label className="ew-eye" title="Eye-tracker samples are most of the file's size">
+              <input type="checkbox" checked={withEye} onChange={(e) => setWithEye(e.target.checked)} /> with eye data
+            </label>
+            <button type="button" className="secondary" onClick={() => download("all")} disabled={!!busy}
+              title="Everything recorded about these flights, anonymised: flight and eye data, rule checks, sign-off answers, the silent test">
+              {busy === "all" ? "Preparing… (can take a minute)" : "Download all flight data"}
             </button>
           </span>
         )}
