@@ -670,6 +670,9 @@ tbody tr:hover td { background: var(--inset); }
 .fg-goal { display: flex; align-items: center; gap: 9px; padding: 7px 8px 7px 10px; border-radius: 8px;
   background: var(--panel-2); border: 1px solid var(--border); border-left: 3px solid var(--accent); }
 .fg-goal.is-typed { border-left-color: var(--warn); }
+.fg-goal.is-came_back { border-left-color: var(--danger); }
+.fg-tag.is-came_back { color: var(--danger); background: color-mix(in srgb, var(--danger) 15%, transparent); }
+.fg-tag.is-keeps_happening { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
 .fg-goal__icon { flex: none; font-size: 15px; line-height: 1; }
 .fg-goal__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .fg-goal__body .fg-text { overflow: hidden; text-overflow: ellipsis; }

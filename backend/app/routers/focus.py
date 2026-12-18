@@ -5,6 +5,7 @@
                                          an admin anyone's. `name` (Progress picks trainees by name)
                                          is matched against the accounts this user may see.
   PATCH /focus-goals/{id}                instructor / admin: {status: open | achieved | closed}
+  GET   /focus-goals/suggest?session_id=   instructor: this flight's broken rules to suggest as goals, ranked
   GET   /sessions/{id}/focus             the goals that applied to this flight and how it went for each
                                          (whoever may see the flight: access.viewer)
 
@@ -90,6 +91,18 @@ async def set_status(goal_id: int, body: StatusIn, user: dict = Depends(require_
                                goal_id, body.status, user["id"])
         row = await conn.fetchrow("select * from focus_goals where id=$1", goal_id)
     return focus.view(row)
+
+
+@router.get("/focus-goals/suggest")
+async def suggest(session_id: UUID, user: dict = Depends(require_instructor)):
+    """The broken rules of this flight to suggest as goals at sign-off, best first (app/focus.py
+    rank_suggestions): came back, keeps happening, most broken. The first ones are pre-filled."""
+    await access.check(session_id, user)
+    try:
+        async with db.acquire() as conn:
+            return {"suggestions": await focus.suggest(conn, session_id)}
+    except asyncpg.UndefinedTableError:
+        return {"suggestions": []}
 
 
 @router.get("/sessions/{session_id}/focus")

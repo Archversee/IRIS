@@ -25,6 +25,12 @@ from datetime import datetime
 
 STREAK_TO_ACHIEVE = 3
 MAX_NEW_PER_SIGNOFF = 3
+# suggested goals at sign-off (suggest()): which broken rules first
+SUGGEST = 2                 # pre-filled
+RECENT_FLIGHTS = 3          # "keeps happening": this flight and the trainee's 2 checked flights before it ...
+KEEPS_HAPPENING = 2         # ... broken on at least this many of them
+SEVERITY_RANK = {"warning": 0, "caution": 1, "advisory": 2}
+REASON_ORDER = {"came_back": 0, "keeps_happening": 1, "most_broken": 2}
 MAX_TEXT = 200
 CHECK_OUTCOMES = ("met", "broken", "not_applicable", "still_working", "achieved",
                   "came_back_reopened", "came_back_left_closed")
@@ -68,7 +74,8 @@ def streak_of(outcomes: list[str]) -> tuple[int, int | None]:
 
 
 def clean_new(focus: list[dict] | None) -> list[dict]:
-    """The goals typed / picked at sign-off: trimmed, no blanks, no repeats, at most a few."""
+    """The goals typed / picked at sign-off: trimmed, no blanks, no repeats, at most a few.
+    reopen_goal_id: a suggested goal that "came back" -- keeping it reopens that goal."""
     out, seen = [], set()
     for f in focus or []:
         text = " ".join(str(f.get("text") or "").split())[:MAX_TEXT]
@@ -76,8 +83,63 @@ def clean_new(focus: list[dict] | None) -> list[dict]:
         key = (text.lower(), title_key(rule))
         if text and key not in seen:
             seen.add(key)
-            out.append({"text": text, "rule_title": rule})
+            try:
+                reopen = int(f["reopen_goal_id"]) if f.get("reopen_goal_id") is not None else None
+            except (TypeError, ValueError):
+                reopen = None
+            out.append({"text": text, "rule_title": rule, "reopen_goal_id": reopen})
     return out[:MAX_NEW_PER_SIGNOFF]
+
+
+def broken_rules(results: list[dict]) -> dict[str, dict]:
+    """The rules broken in a flight, each once (by title_key), with how many times and the most
+    serious severity: {key: {key, title, times, rank}}."""
+    out: dict[str, dict] = {}
+    for r in results:
+        if (r.get("instructor_verdict") or r.get("verdict")) != "fail":
+            continue
+        k = title_key(r.get("title"))
+        if not k:
+            continue
+        n = max(1, len(r.get("violations") or []))
+        rank = SEVERITY_RANK.get(r.get("severity") or "", 3)
+        if k in out:
+            out[k]["times"] += n
+            out[k]["rank"] = min(out[k]["rank"], rank)
+        else:
+            out[k] = {"key": k, "title": " ".join((r.get("title") or "").split()), "times": n, "rank": rank}
+    return out
+
+
+def rank_suggestions(broken: dict[str, dict], open_keys: set[str], came_back: dict[str, dict],
+                     recent: list[set[str]]) -> list[dict]:
+    """Which broken rules to suggest as goals, best first:
+      came_back        a goal the trainee had for it (achieved, or closed) and it's broken again
+      keeps_happening  broken on this flight and on enough of the last few checked flights
+      most_broken      the rest: most times broken on this flight, then the most serious
+    Rules an open goal already follows are left out. recent: the broken rules (title keys) of the
+    trainee's checked flights before this one, newest first. The first SUGGEST are pre-filled."""
+    out = []
+    window = recent[:RECENT_FLIGHTS - 1]
+    for b in broken.values():
+        if b["key"] in open_keys:
+            continue
+        n = 1 + sum(1 for keys in window if b["key"] in keys)
+        of = 1 + len(window)
+        if b["key"] in came_back:
+            reason = "came_back"
+        elif n >= KEEPS_HAPPENING:
+            reason = "keeps_happening"
+        else:
+            reason = "most_broken"
+        g = came_back.get(b["key"])
+        out.append(b | {"reason": reason, "flights_broken": n, "of_flights": of,
+                        "goal": g, "text": g["text"] if g else b["title"]})
+    out.sort(key=lambda c: (REASON_ORDER[c["reason"]], -c["flights_broken"] if c["reason"] == "keeps_happening" else 0,
+                            -c["times"], c["rank"], c["title"].casefold()))
+    for i, c in enumerate(out):
+        c["suggested"] = i < SUGGEST
+    return out
 
 
 # ---------------------------------------------------------------- database
@@ -123,13 +185,62 @@ async def recompute(conn, goal_id: int) -> None:
                        goal_id, run, status, done_at)
 
 
+async def suggest(conn, session_id) -> list[dict]:
+    """The broken rules of this flight to suggest as goals, ranked (rank_suggestions)."""
+    trainee, at = await flight_of(conn, session_id)
+    if trainee is None:
+        return []
+    broken = broken_rules(await results_of(conn, session_id))
+    if not broken:
+        return []
+    goals = await conn.fetch(
+        "select g.id, g.text, g.rule_title, g.status, g.done_at, g.reopened, "
+        "exists (select 1 from focus_goal_checks c where c.goal_id = g.id and c.session_id = $2 "
+        "        and c.outcome = 'came_back_left_closed') as left_closed "
+        "from focus_goals g where g.trainee_id=$1 and g.rule_title is not null order by g.created_at", trainee, session_id)
+    open_keys = {title_key(g["rule_title"]) for g in goals if g["status"] == "open"}
+    came_back: dict[str, dict] = {}
+    for g in goals:                      # the latest goal per rule wins
+        k = title_key(g["rule_title"])
+        if g["status"] in ("achieved", "closed") and k in broken and not g["left_closed"]:
+            came_back[k] = {"id": g["id"], "text": g["text"], "status": g["status"], "reopened": g["reopened"],
+                            "done_at": g["done_at"].isoformat() if g["done_at"] else None}
+    prev = await conn.fetch(
+        "select s.id from sessions s where s.pilot_user_id=$1 and coalesce(s.started_at, s.created_at) < $2 "
+        "and exists (select 1 from flight_evaluations e where e.session_id = s.id) "
+        "order by coalesce(s.started_at, s.created_at) desc limit $3", trainee, at, RECENT_FLIGHTS - 1)
+    recent = [set(broken_rules(await results_of(conn, p["id"]))) for p in prev]
+    return rank_suggestions(broken, open_keys, came_back, recent)
+
+
+async def reopen_from_signoff(conn, goal_id: int, trainee, session_id, at) -> bool:
+    """A suggested goal that came back, kept at sign-off: that goal is reopened (one goal per rule,
+    its history kept), counting afresh from this flight -- unless this flight's checklist said
+    Leave closed, or it's open already (reopened on the checklist)."""
+    g = await conn.fetchrow("select status from focus_goals where id=$1 and trainee_id=$2", goal_id, trainee)
+    left = await conn.fetchval("select 1 from focus_goal_checks where goal_id=$1 and session_id=$2 "
+                               "and outcome='came_back_left_closed'", goal_id, session_id)
+    if g is None or g["status"] == "open" or left:
+        return False
+    await conn.execute("update focus_goals set status='open', streak=0, done_at=null, done_by_id=null, "
+                       "reopened=reopened+1, count_from_at=$2 where id=$1", goal_id, at)
+    await conn.execute("insert into focus_goal_checks (goal_id, session_id, outcome) values ($1,$2,'came_back_reopened') "
+                       "on conflict (goal_id, session_id) do update set outcome=excluded.outcome, at=now()",
+                       goal_id, session_id)
+    return True
+
+
 async def create(conn, session_id, user: dict, focus: list[dict]) -> int:
-    """Goals set when signing this flight off; they count from the next flight on."""
+    """Goals set when signing this flight off; they count from the next flight on. A suggestion
+    that came back reopens its old goal instead of adding a second one for the same rule."""
     trainee, at = await flight_of(conn, session_id)
     new = clean_new(focus)
     if trainee is None or not new:
         return 0
     for f in new:
+        if f["reopen_goal_id"] is not None:
+            await reopen_from_signoff(conn, f["reopen_goal_id"], trainee, session_id, at)
+            continue
         await conn.execute(
             "insert into focus_goals (trainee_id, set_on_session, set_on_at, count_from_at, set_by_id, text, rule_title) "
             "values ($1,$2,$3,$3,$4,$5,$6)", trainee, session_id, at, user.get("id"), f["text"], f["rule_title"])

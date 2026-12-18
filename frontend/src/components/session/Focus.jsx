@@ -61,52 +61,52 @@ export function FocusLine({ sessionId, refreshKey }) {
 // a rule's title for matching: case, spacing and a trailing full stop don't matter (the aircraft
 // SOP and the training handbook can word the same rule slightly differently; app/focus.py title_key)
 export const titleKey = (t) => (t || "").split(/\s+/).filter(Boolean).join(" ").replace(/\.$/, "").toLowerCase();
-const SEVERITY_RANK = { warning: 0, caution: 1, advisory: 2 };
-const SUGGEST = 2;            // the most broken rules, pre-filled as goals
 
-// The rules broken in this flight, each once (however many times it was broken, and whichever rule
-// set it's in), most broken first.
-export function brokenRules(results) {
-  const by = new Map();
-  for (const r of results || []) {
-    if (r.final_verdict !== "fail") continue;
-    const k = titleKey(r.title);
-    const n = Math.max(1, (r.violations || []).length);
-    const cur = by.get(k);
-    if (cur) {
-      cur.times += n;
-      cur.rank = Math.min(cur.rank, SEVERITY_RANK[r.severity] ?? 3);
-    } else by.set(k, { key: k, title: r.title.trim(), times: n, rank: SEVERITY_RANK[r.severity] ?? 3 });
+// why a broken rule is suggested (app/focus.py rank_suggestions), in a few words (its tag says which kind)
+function why(c) {
+  if (c.reason === "came_back") {
+    const was = c.goal?.status === "closed" ? "closed" : "achieved";
+    return `${was}${c.goal?.done_at ? ` ${when(c.goal.done_at)}` : ""}, broken again ${c.times}× here · keeping it reopens that goal`;
   }
-  return [...by.values()].sort((a, b) => b.times - a.times || a.rank - b.rank || a.title.localeCompare(b.title));
+  if (c.reason === "keeps_happening") return `broken on ${c.flights_broken} of the last ${c.of_flights} flights · ${c.times}× here`;
+  return `broken ${c.times}× here`;
 }
+const REASON_TAG = { came_back: "came back", keeps_happening: "keeps happening" };
+const entryOf = (c, suggested = false) => ({
+  text: c.text, rule_title: c.title, reason: c.reason, why: why(c), suggested,
+  reopen_goal_id: c.reason === "came_back" ? c.goal?.id : null,
+});
 
-// The Sign off box: the trainee's open goals (each can be closed), and the new ones to set with the
-// sign-off. The SUGGEST most broken rules come pre-filled (not ones a goal already follows); the
-// instructor removes them, adds another broken rule, or types one in.
-export function FocusEditor({ traineeId, results, value, onChange, signedOff }) {
+// The Sign off box: the new goals to set with the sign-off, and the ones the trainee is already
+// working on (each can be closed). Pre-filled with the top suggestions (backend app/focus.py
+// suggest: a goal that came back, then a rule that keeps being broken, then the most broken); the
+// instructor removes them, adds another broken rule (same order, with why), or types one in.
+export function FocusEditor({ sessionId, traineeId, value, onChange, signedOff }) {
   const [open, setOpen] = useState(null);
+  const [sugg, setSugg] = useState(null);
   const [text, setText] = useState("");
-  const suggested = useRef(false);
-  const load = () => api.focusGoals({ trainee_id: traineeId }).then((d) => setOpen(d.open || [])).catch(() => setOpen([]));
-  useEffect(() => { if (traineeId) load(); }, [traineeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const prefilled = useRef(false);
+  const load = () => {
+    api.focusGoals({ trainee_id: traineeId }).then((d) => setOpen(d.open || [])).catch(() => setOpen([]));
+    api.focusSuggest(sessionId).then((d) => setSugg(d.suggestions || [])).catch(() => setSugg([]));
+  };
+  useEffect(() => { if (traineeId) load(); }, [traineeId, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const broken = brokenRules(results);
   const covered = new Set([...(open || []), ...value].map((g) => titleKey(g.rule_title)).filter(Boolean));
-  const free = broken.filter((b) => !covered.has(b.key));
+  const free = (sugg || []).filter((c) => !covered.has(titleKey(c.title)));
 
-  // pre-fill once, when both the rule results and the open goals are in (not when re-signing)
+  // pre-fill once, when the suggestions are in (not when a flight is signed off again)
   useEffect(() => {
-    if (suggested.current || !traineeId || open == null || !results?.length || signedOff) return;
-    suggested.current = true;
-    const pick = free.slice(0, SUGGEST).map((b) => ({ text: b.title, rule_title: b.title, times: b.times, suggested: true }));
+    if (prefilled.current || sugg == null || signedOff) return;
+    prefilled.current = true;
+    const pick = sugg.filter((c) => c.suggested).map((c) => entryOf(c, true));
     if (pick.length && !value.length) onChange(pick);
-  }, [open, results, signedOff, traineeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sugg, signedOff]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!traineeId) return null;
   const addRule = (k) => {
-    const b = free.find((x) => x.key === k);
-    if (b) onChange([...value, { text: b.title, rule_title: b.title, times: b.times }]);
+    const c = free.find((x) => titleKey(x.title) === k);
+    if (c) onChange([...value, entryOf(c)]);
   };
   const addText = () => {
     const t = text.trim();
@@ -127,15 +127,15 @@ export function FocusEditor({ traineeId, results, value, onChange, signedOff }) 
       {value.length > 0 && (
         <ul className="fg-goals">
           {value.map((g, i) => (
-            <li key={`${g.text}-${i}`} className={"fg-goal" + (g.rule_title ? " is-rule" : " is-typed")}>
-              <span className="fg-goal__icon" aria-hidden>{g.rule_title ? "📏" : "✍"}</span>
+            <li key={`${g.text}-${i}`} className={"fg-goal" + (g.rule_title ? " is-rule" : " is-typed")
+              + (g.reason ? ` is-${g.reason}` : "")}>
+              <span className="fg-goal__icon" aria-hidden>{g.reason === "came_back" ? "↩" : g.rule_title ? "📏" : "✍"}</span>
               <span className="fg-goal__body">
                 <span className="fg-text">{g.text}</span>
                 <span className="fg-goal__sub">
-                  {g.rule_title
-                    ? `checked by itself from this rule${g.times ? ` · broken ${g.times}× here` : ""}`
-                    : "asked about on each next flight"}
+                  {REASON_TAG[g.reason] && <span className={`fg-tag is-${g.reason}`}>{REASON_TAG[g.reason]}</span>}
                   {g.suggested && <span className="fg-tag">suggested</span>}
+                  <span>{g.rule_title ? (g.why || "checked by itself from this rule") : "asked about on each next flight"}</span>
                 </span>
               </span>
               <button type="button" className="fg-x" title="Don't set this goal"
@@ -150,7 +150,12 @@ export function FocusEditor({ traineeId, results, value, onChange, signedOff }) 
           {free.length > 0 && (
             <select value="" onChange={(e) => addRule(e.target.value)} title="Add a goal followed from a rule broken in this flight">
               <option value="">＋ Add a broken rule…</option>
-              {free.map((b) => <option key={b.key} value={b.key}>{b.title} · broken {b.times}×</option>)}
+              {free.map((c) => (
+                <option key={titleKey(c.title)} value={titleKey(c.title)}>
+                  {c.title} · {c.reason === "came_back" ? "came back" : c.reason === "keeps_happening"
+                    ? `${c.flights_broken} of the last ${c.of_flights} flights` : `broken ${c.times}×`}
+                </option>
+              ))}
             </select>
           )}
           <div className="fg-add__text">

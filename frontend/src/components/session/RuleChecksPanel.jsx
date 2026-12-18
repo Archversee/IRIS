@@ -331,7 +331,7 @@ function RuleChecksPanel({ sessionId, evaluation, missing, reload, seekTo, playF
           <h3>Sign off</h3>
           <textarea rows={3} placeholder="Comment for the trainee (optional)" value={comment}
             onChange={(e) => setComment(e.target.value)} />
-          {isInstructor && <FocusEditor traineeId={traineeId} results={results} value={focus} onChange={setFocus}
+          {isInstructor && <FocusEditor sessionId={sessionId} traineeId={traineeId} value={focus} onChange={setFocus}
             signedOff={!!evaluation.signed_off_at} />}
           {inQueue && seenShare != null && (
             <div className="rc-muted rc-seen">Seen: {Math.round(seenShare * 100)} % of the flight while it played</div>

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sys
 
-from .focus import clean_new, rule_outcome, streak_of
+from .focus import broken_rules, clean_new, rank_suggestions, rule_outcome, streak_of
 
 _fails = 0
 
@@ -45,6 +45,34 @@ def main() -> int:
     check("a repeat with the rule worded differently", len(clean_new([{"text": "Height", "rule_title": "Height."}, {"text": "height", "rule_title": "height"}])) == 1)
     check("trimmed, no blanks or repeats, at most 3", [n["text"] for n in new] == ["Height in steep turns", "Smooth on the elevator", "a"], new)
     check("rule link kept / none for typed", new[0]["rule_title"] == "Height" and new[1]["rule_title"] is None)
+
+    # ---- suggested goals: came back, keeps happening, most broken
+    flight = [{"title": "Speed on final", "verdict": "fail", "severity": "caution", "violations": [{}] * 5},
+              {"title": "Bank", "verdict": "fail", "severity": "warning", "violations": [{}]},
+              {"title": "Height", "verdict": "fail", "severity": "caution", "violations": [{}, {}]},
+              {"title": "height.", "verdict": "fail", "severity": "advisory", "violations": [{}]},
+              {"title": "Flaps", "verdict": "fail", "severity": "caution", "violations": [{}, {}, {}]},
+              {"title": "Trim", "verdict": "fail", "severity": "caution", "violations": [{}]},
+              {"title": "Met", "verdict": "pass", "violations": []},
+              {"title": "Overridden", "verdict": "fail", "instructor_verdict": "pass", "violations": [{}]}]
+    br = broken_rules(flight)
+    check("broken rules: once each, overrides left out", sorted(br) == ["bank", "flaps", "height", "speed on final", "trim"], sorted(br))
+    check("same rule worded differently: times added, most serious kept", br["height"]["times"] == 3 and br["height"]["rank"] == 1, br["height"])
+    came = {"bank": {"id": 7, "text": "Keep the bank under 30", "status": "achieved", "done_at": "2026-12-12"}}
+    recent = [{"height", "trim"}, {"height"}, {"speed on final"}]       # newest first; only 2 count
+    got = rank_suggestions(br, {"flaps"}, came, recent)
+    order = [(c["key"], c["reason"]) for c in got]
+    check("order: came back, keeps happening (most flights first), then most broken",
+          order == [("bank", "came_back"), ("height", "keeps_happening"), ("trim", "keeps_happening"), ("speed on final", "most_broken")], order)
+    check("an open goal's rule left out", all(c["key"] != "flaps" for c in got))
+    check("the first 2 are pre-filled", [c["suggested"] for c in got] == [True, True, False, False])
+    check("came back keeps the old goal's text and id", got[0]["text"] == "Keep the bank under 30" and got[0]["goal"]["id"] == 7)
+    check("keeps happening counts this flight", got[1]["flights_broken"] == 3 and got[1]["of_flights"] == 3, got[1])
+    check("only 2 flights back count", next(c for c in got if c["key"] == "speed on final")["flights_broken"] == 1)
+    first = rank_suggestions(br, set(), {}, [])
+    check("first flight: just the most broken", [c["key"] for c in first[:2]] == ["speed on final", "flaps"] and
+          all(c["reason"] == "most_broken" for c in first), [(c["key"], c["reason"]) for c in first])
+    check("reopen id carried through", clean_new([{"text": "x", "rule_title": "Bank", "reopen_goal_id": "7"}])[0]["reopen_goal_id"] == 7)
 
     print("\n" + ("all passed" if not _fails else f"{_fails} FAILED"))
     return 1 if _fails else 0

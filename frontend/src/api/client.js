@@ -219,6 +219,7 @@ export const api = {
   focusGoals: (params) => req(`/focus-goals${query(params)}`),
   setFocusStatus: (goalId, status) => req(`/focus-goals/${goalId}`, json("PATCH", { status })),
   sessionFocus: (id) => req(`/sessions/${id}/focus`),
+  focusSuggest: (sessionId) => req(`/focus-goals/suggest${query({ session_id: sessionId })}`),
   addSignoffViews: (id, body) => req(`/signoff/sessions/${id}/views`, json("POST", body)),
   answerItem: (itemId, body) => req(`/signoff/items/${itemId}/answer`, json("POST", body)),
   getRuleStrictness: (userId) => req(`/users/${userId}/rule-strictness`),
