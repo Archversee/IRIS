@@ -1,0 +1,366 @@
+{
+ "basic04_steep": {
+  "rules": [
+   {
+    "id": 1,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Never-exceed speed (VNE)",
+    "metric": "ias",
+    "phases": [],
+    "severity": "warning",
+    "max_value": 163.0,
+    "conditions": [],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 40,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "VNE Never Exceed Speed 160 163 Do not exceed this speed in any operation."
+   },
+   {
+    "id": 2,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Max speed with flaps 10",
+    "metric": "ias",
+    "phases": [],
+    "severity": "warning",
+    "max_value": 110.0,
+    "conditions": [
+     {
+      "op": ">",
+      "value": 0,
+      "metric": "flaps_deg"
+     }
+    ],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 40,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "VFE Maximum Flap Extended Speed: 10\u00b0 Flaps 107 110 Do not exceed this speed with flaps down."
+   },
+   {
+    "id": 3,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Max speed with flaps 10-30",
+    "metric": "ias",
+    "phases": [],
+    "severity": "warning",
+    "max_value": 85.0,
+    "conditions": [
+     {
+      "op": ">",
+      "value": 10,
+      "metric": "flaps_deg"
+     }
+    ],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 40,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "VFE Maximum Flap Extended Speed: 10\u00b0 to 30\u00b0 Flaps 85 85 Do not exceed this speed with flaps down."
+   },
+   {
+    "id": 4,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Max engine RPM",
+    "metric": "rpm",
+    "phases": [],
+    "severity": "warning",
+    "max_value": 2700.0,
+    "conditions": [],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 41,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "Engine Operating Limits for Takeoff and Continuous Operations: Maximum Engine Speed: 2700 RPM."
+   },
+   {
+    "id": 7,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Max speed with flaps 0-10",
+    "metric": "ias",
+    "phases": [],
+    "severity": "warning",
+    "max_value": 110.0,
+    "conditions": [
+     {
+      "op": ">",
+      "value": 0,
+      "metric": "flaps_deg"
+     },
+     {
+      "op": "<=",
+      "value": 10,
+      "metric": "flaps_deg"
+     }
+    ],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 49,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "0\u00b0 to 10\u00b0 110 KIAS (Partial flap range with blue color code; also, mechanical detent at 10\u00b0.)"
+   }
+  ],
+  "elevation_ft": 65.0,
+  "aircraft_profile": "c172sp_g1000",
+  "lesson_type": "normal",
+  "rule_set_ids": "[\"caff551f-cad0-4220-9947-620f7ec3ab20\", \"18135706-0070-424b-ae36-f1c70c768f0d\"]"
+ },
+ "basic06_takeoff": {
+  "rules": [
+   {
+    "id": 1,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Never-exceed speed (VNE)",
+    "metric": "ias",
+    "phases": [],
+    "severity": "warning",
+    "max_value": 163.0,
+    "conditions": [],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 40,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "VNE Never Exceed Speed 160 163 Do not exceed this speed in any operation."
+   },
+   {
+    "id": 2,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Max speed with flaps 10",
+    "metric": "ias",
+    "phases": [],
+    "severity": "warning",
+    "max_value": 110.0,
+    "conditions": [
+     {
+      "op": ">",
+      "value": 0,
+      "metric": "flaps_deg"
+     }
+    ],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 40,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "VFE Maximum Flap Extended Speed: 10\u00b0 Flaps 107 110 Do not exceed this speed with flaps down."
+   },
+   {
+    "id": 3,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Max speed with flaps 10-30",
+    "metric": "ias",
+    "phases": [],
+    "severity": "warning",
+    "max_value": 85.0,
+    "conditions": [
+     {
+      "op": ">",
+      "value": 10,
+      "metric": "flaps_deg"
+     }
+    ],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 40,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "VFE Maximum Flap Extended Speed: 10\u00b0 to 30\u00b0 Flaps 85 85 Do not exceed this speed with flaps down."
+   },
+   {
+    "id": 4,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Max engine RPM",
+    "metric": "rpm",
+    "phases": [],
+    "severity": "warning",
+    "max_value": 2700.0,
+    "conditions": [],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 41,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "Engine Operating Limits for Takeoff and Continuous Operations: Maximum Engine Speed: 2700 RPM."
+   },
+   {
+    "id": 5,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Approved takeoff flap range",
+    "metric": "flaps_deg",
+    "phases": [
+     "PRE_TAKEOFF",
+     "TAKEOFF_ROLL"
+    ],
+    "severity": "warning",
+    "max_value": 10.0,
+    "min_value": 0.0,
+    "conditions": [],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 47,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "Approved Takeoff Range: 0\u00b0 to 10\u00b0"
+   },
+   {
+    "id": 7,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Max speed with flaps 0-10",
+    "metric": "ias",
+    "phases": [],
+    "severity": "warning",
+    "max_value": 110.0,
+    "conditions": [
+     {
+      "op": ">",
+      "value": 0,
+      "metric": "flaps_deg"
+     },
+     {
+      "op": "<=",
+      "value": 10,
+      "metric": "flaps_deg"
+     }
+    ],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 49,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "0\u00b0 to 10\u00b0 110 KIAS (Partial flap range with blue color code; also, mechanical detent at 10\u00b0.)"
+   },
+   {
+    "id": 55,
+    "kind": "unobservable",
+    "layer": "aircraft",
+    "title": "Preflight inspection checklist",
+    "phases": [
+     "PRE_TAKEOFF"
+    ],
+    "severity": "caution",
+    "conditions": [],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 83,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "PREFLIGHT INSPECTION (!)CABIN 1. Pitot Tube Cover -- REMOVE. ... 2. Pilot's Operating Handbook -- AVAILABLE IN THE AIRPLANE."
+   },
+   {
+    "id": 56,
+    "kind": "unobservable",
+    "layer": "aircraft",
+    "title": "Before starting engine checklist",
+    "phases": [
+     "PRE_TAKEOFF"
+    ],
+    "severity": "caution",
+    "conditions": [],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 87,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "BEFORE STARTING ENGINE 1. Preflight Inspection -- COMPLETE. 2. Passenger Briefing -- COMPLETE. 3. Seats and Seat Belts -- ADJUST and LOCK. 4. Brakes -- TEST and SET. 5. Circuit Breakers -- CHECK IN. 6. Electrical Equipment -- OFF. 7. Avionics Master Switch -- OFF. 8. Fuel Selector Valve -- BOTH. 9. Fuel Shutoff Valve -- ON (push full in). 10. Avionics Circuit Breakers -- CHECK IN."
+   },
+   {
+    "id": 57,
+    "kind": "unobservable",
+    "layer": "aircraft",
+    "title": "Before takeoff checklist",
+    "phases": [
+     "PRE_TAKEOFF"
+    ],
+    "severity": "caution",
+    "conditions": [],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 91,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "BEFORE TAKE OFF 1. Parking Brake -- SET. 2. Passenger Seat Backs -- MOST UPRIGHT POSITION. 3. Seats and Seat Belts -- CHECK SECURE."
+   },
+   {
+    "id": 58,
+    "kind": "capture",
+    "layer": "aircraft",
+    "title": "Rotation speed",
+    "metric": "ias",
+    "phases": [
+     "TAKEOFF_ROLL"
+    ],
+    "severity": "caution",
+    "min_value": 55.0,
+    "capture_at": "liftoff",
+    "conditions": [],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 91,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "NORMAL TAKEOFF ... 4. Elevator Control -- LIFT NOSE WHEEL (at 55 KIAS)."
+   },
+   {
+    "id": 59,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Normal climb speed",
+    "metric": "ias",
+    "phases": [
+     "CLIMB_OUT"
+    ],
+    "severity": "caution",
+    "max_value": 80.0,
+    "min_value": 70.0,
+    "conditions": [],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 91,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "NORMAL TAKEOFF ... 5. Climb Speed -- 70-80 KIAS."
+   },
+   {
+    "id": 65,
+    "kind": "limit",
+    "layer": "aircraft",
+    "title": "Max flap setting for takeoff",
+    "metric": "flaps_deg",
+    "phases": [
+     "PRE_TAKEOFF",
+     "TAKEOFF_ROLL"
+    ],
+    "severity": "warning",
+    "max_value": 10.0,
+    "conditions": [],
+    "rule_set_id": "caff551f-cad0-4220-9947-620f7ec3ab20",
+    "source_page": 101,
+    "lesson_types": [
+     "normal"
+    ],
+    "source_quote": "Flap deflections greater than 10\u00b0 are not approved for takeoff."
+   }
+  ],
+  "elevation_ft": 65.0,
+  "aircraft_profile": "c172sp_g1000",
+  "lesson_type": "normal",
+  "rule_set_ids": "[\"caff551f-cad0-4220-9947-620f7ec3ab20\", \"18135706-0070-424b-ae36-f1c70c768f0d\"]"
+ }
+}
