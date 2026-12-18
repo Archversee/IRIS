@@ -31,17 +31,23 @@ CHECK_OUTCOMES = ("met", "broken", "not_applicable", "still_working", "achieved"
 
 
 # ---------------------------------------------------------------- pure
+def title_key(title: str | None) -> str:
+    """A rule's title for matching: case, spacing and a trailing full stop don't matter (the
+    aircraft SOP and the training handbook can word the same rule slightly differently)."""
+    return " ".join((title or "").split()).rstrip(".").casefold()
+
+
 def rule_outcome(results: list[dict], title: str | None) -> tuple[str, int]:
     """How a flight went for a rule, by its title (rule ids change when a rule set is edited):
-    (met | broken | not_applicable, times broken). The instructor's verdict wins."""
-    r = next((x for x in results if title and x.get("title") == title), None)
-    if r is None:
-        return "not_applicable", 0
-    v = r.get("instructor_verdict") or r.get("verdict")
-    if v == "fail":
-        viol = r.get("violations") or []
-        return "broken", max(1, len(viol))
-    if v == "pass":
+    (met | broken | not_applicable, times broken). The instructor's verdict wins. Rules with the
+    same title (both rule sets) count together: broken if any was, met if any was and none broken."""
+    key = title_key(title)
+    mine = [x for x in results if key and title_key(x.get("title")) == key]
+    verdicts = [(x.get("instructor_verdict") or x.get("verdict"), x) for x in mine]
+    broken = [x for v, x in verdicts if v == "fail"]
+    if broken:
+        return "broken", sum(max(1, len(x.get("violations") or [])) for x in broken)
+    if any(v == "pass" for v, _ in verdicts):
         return "met", 0
     return "not_applicable", 0
 
@@ -67,7 +73,7 @@ def clean_new(focus: list[dict] | None) -> list[dict]:
     for f in focus or []:
         text = " ".join(str(f.get("text") or "").split())[:MAX_TEXT]
         rule = (str(f.get("rule_title")).strip()[:300] or None) if f.get("rule_title") else None
-        key = (text.lower(), rule)
+        key = (text.lower(), title_key(rule))
         if text and key not in seen:
             seen.add(key)
             out.append({"text": text, "rule_title": rule})
@@ -150,6 +156,13 @@ async def check_flight(conn, session_id) -> None:
             "where focus_goal_checks.outcome in ('met', 'broken', 'not_applicable')",
             g["id"], session_id, outcome, n)
         await recompute(conn, g["id"])
+
+
+async def checked_on(conn, session_id) -> list[int]:
+    """The goals with a check on this flight (look them up BEFORE deleting the flight: the
+    checks go with it, and the goals need their count worked out again afterwards)."""
+    return [r["goal_id"] for r in await conn.fetch(
+        "select distinct goal_id from focus_goal_checks where session_id=$1", session_id)]
 
 
 async def uncheck_flight(conn, session_id) -> None:

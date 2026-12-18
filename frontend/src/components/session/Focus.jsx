@@ -3,16 +3,18 @@
 //   FocusLine    Review: the goals that applied to this flight, and how it went for each
 //   FocusEditor  the Sign off box: open goals, and new ones for the next flights
 //   FocusCard    Progress: "Your focus" -- open goals with their progress, and the achieved ones
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client.js";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleDateString([], { day: "numeric", month: "short" }) : "");
 
 // a rule-linked goal's progress: met on N flights in a row of the 3 it takes
-export function Progress3({ streak, needed }) {
+export function Progress3({ streak, needed, label = false }) {
+  const n = Math.min(streak, needed);
   return (
     <span className="fg-dots" title={`Met on ${streak} flight${streak === 1 ? "" : "s"} in a row: ${needed} in a row achieves it`}>
-      {Array.from({ length: needed }, (_, i) => <i key={i} className={i < streak ? "is-on" : ""} />)}
+      {Array.from({ length: needed }, (_, i) => <i key={i} className={i < n ? "is-on" : ""} />)}
+      {label && <b>{n}/{needed}</b>}
     </span>
   );
 }
@@ -41,11 +43,11 @@ export function FocusLine({ sessionId, refreshKey }) {
   }, [sessionId, refreshKey]);
   if (!goals?.length) return null;
   return (
-    <div className="rc-focus fg-line">
-      <h3>Focus from earlier flights</h3>
+    <div className="fg-line">
+      <div className="fg-line__head">🎯 Focus from earlier flights</div>
       <ul>
         {goals.map((g) => (
-          <li key={g.id}>
+          <li key={g.id} className={"fg-line__item is-" + (g.outcome || "none")}>
             <span className="fg-text">{g.text}</span>
             {outcomeText(g)}
             {g.rule_title && g.status === "open" && <Progress3 streak={g.streak} needed={g.needed} />}
@@ -56,67 +58,125 @@ export function FocusLine({ sessionId, refreshKey }) {
   );
 }
 
-// the Sign off box: the trainee's open goals (close one by hand), and new ones to set with the
-// sign-off -- picked from the rules broken in this flight, or typed in
-export function FocusEditor({ traineeId, results, value, onChange }) {
+// a rule's title for matching: case, spacing and a trailing full stop don't matter (the aircraft
+// SOP and the training handbook can word the same rule slightly differently; app/focus.py title_key)
+export const titleKey = (t) => (t || "").split(/\s+/).filter(Boolean).join(" ").replace(/\.$/, "").toLowerCase();
+const SEVERITY_RANK = { warning: 0, caution: 1, advisory: 2 };
+const SUGGEST = 2;            // the most broken rules, pre-filled as goals
+
+// The rules broken in this flight, each once (however many times it was broken, and whichever rule
+// set it's in), most broken first.
+export function brokenRules(results) {
+  const by = new Map();
+  for (const r of results || []) {
+    if (r.final_verdict !== "fail") continue;
+    const k = titleKey(r.title);
+    const n = Math.max(1, (r.violations || []).length);
+    const cur = by.get(k);
+    if (cur) {
+      cur.times += n;
+      cur.rank = Math.min(cur.rank, SEVERITY_RANK[r.severity] ?? 3);
+    } else by.set(k, { key: k, title: r.title.trim(), times: n, rank: SEVERITY_RANK[r.severity] ?? 3 });
+  }
+  return [...by.values()].sort((a, b) => b.times - a.times || a.rank - b.rank || a.title.localeCompare(b.title));
+}
+
+// The Sign off box: the trainee's open goals (each can be closed), and the new ones to set with the
+// sign-off. The SUGGEST most broken rules come pre-filled (not ones a goal already follows); the
+// instructor removes them, adds another broken rule, or types one in.
+export function FocusEditor({ traineeId, results, value, onChange, signedOff }) {
   const [open, setOpen] = useState(null);
   const [text, setText] = useState("");
-  const [rule, setRule] = useState("");
+  const suggested = useRef(false);
   const load = () => api.focusGoals({ trainee_id: traineeId }).then((d) => setOpen(d.open || [])).catch(() => setOpen([]));
   useEffect(() => { if (traineeId) load(); }, [traineeId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const broken = brokenRules(results);
+  const covered = new Set([...(open || []), ...value].map((g) => titleKey(g.rule_title)).filter(Boolean));
+  const free = broken.filter((b) => !covered.has(b.key));
+
+  // pre-fill once, when both the rule results and the open goals are in (not when re-signing)
+  useEffect(() => {
+    if (suggested.current || !traineeId || open == null || !results?.length || signedOff) return;
+    suggested.current = true;
+    const pick = free.slice(0, SUGGEST).map((b) => ({ text: b.title, rule_title: b.title, times: b.times, suggested: true }));
+    if (pick.length && !value.length) onChange(pick);
+  }, [open, results, signedOff, traineeId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!traineeId) return null;
-  const broken = [...new Set((results || []).filter((r) => r.final_verdict === "fail").map((r) => r.title))];
-  const add = () => {
-    const t = text.trim() || rule;
+  const addRule = (k) => {
+    const b = free.find((x) => x.key === k);
+    if (b) onChange([...value, { text: b.title, rule_title: b.title, times: b.times }]);
+  };
+  const addText = () => {
+    const t = text.trim();
     if (!t) return;
-    onChange([...value, { text: t, rule_title: rule || null }]);
-    setText(""); setRule("");
+    onChange([...value, { text: t, rule_title: null }]);
+    setText("");
   };
-  const close = async (g) => {
-    await api.setFocusStatus(g.id, "closed").catch(() => {});
-    load();
-  };
+  const close = async (g) => { await api.setFocusStatus(g.id, "closed").catch(() => {}); load(); };
+  const full = value.length >= 3;
+
   return (
     <div className="fg-editor">
-      <div className="fg-editor__label">Focus for the next flights <span className="rc-muted">(optional)</span></div>
-      {open?.length > 0 && (
-        <ul className="fg-editor__open">
-          {open.map((g) => (
-            <li key={g.id}>
-              <span className="fg-text">{g.text}</span>
-              {g.rule_title && <Progress3 streak={g.streak} needed={g.needed} />}
-              <button type="button" className="rc-linkbtn" onClick={() => close(g)} title="No longer needed: close it">close</button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <div className="fg-editor__head">
+        <span className="fg-editor__label">🎯 Focus for the next flights</span>
+        <span className="rc-muted">optional · up to 3 new</span>
+      </div>
+
       {value.length > 0 && (
-        <ul className="fg-editor__new">
+        <ul className="fg-goals">
           {value.map((g, i) => (
-            <li key={i}>
-              <span className="fg-new">new</span><span className="fg-text">{g.text}</span>
-              {g.rule_title && <span className="rc-muted"> · checked from “{g.rule_title}”</span>}
-              <button type="button" className="rc-linkbtn" onClick={() => onChange(value.filter((_, k) => k !== i))}>remove</button>
+            <li key={`${g.text}-${i}`} className={"fg-goal" + (g.rule_title ? " is-rule" : " is-typed")}>
+              <span className="fg-goal__icon" aria-hidden>{g.rule_title ? "📏" : "✍"}</span>
+              <span className="fg-goal__body">
+                <span className="fg-text">{g.text}</span>
+                <span className="fg-goal__sub">
+                  {g.rule_title
+                    ? `checked by itself from this rule${g.times ? ` · broken ${g.times}× here` : ""}`
+                    : "asked about on each next flight"}
+                  {g.suggested && <span className="fg-tag">suggested</span>}
+                </span>
+              </span>
+              <button type="button" className="fg-x" title="Don't set this goal"
+                onClick={() => onChange(value.filter((_, k) => k !== i))}>✕</button>
             </li>
           ))}
         </ul>
       )}
-      {value.length < 3 && (
-        <div className="fg-editor__add">
-          <select value={rule} onChange={(e) => { setRule(e.target.value); if (!text) setText(""); }}
-            title="Link it to a rule broken in this flight: it's then checked by itself on the next flights">
-            <option value="">Typed in (no rule)</option>
-            {broken.map((t) => <option key={t} value={t}>Rule: {t}</option>)}
-          </select>
-          <input value={text} onChange={(e) => setText(e.target.value)} maxLength={200}
-            placeholder={rule ? `e.g. ${rule}` : "e.g. Smooth hands on the elevator"}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); add(); } }} />
-          <button type="button" className="rc-btn" onClick={add} disabled={!text.trim() && !rule}>+ Add</button>
+
+      {!full && (
+        <div className="fg-add">
+          {free.length > 0 && (
+            <select value="" onChange={(e) => addRule(e.target.value)} title="Add a goal followed from a rule broken in this flight">
+              <option value="">＋ Add a broken rule…</option>
+              {free.map((b) => <option key={b.key} value={b.key}>{b.title} · broken {b.times}×</option>)}
+            </select>
+          )}
+          <div className="fg-add__text">
+            <input value={text} onChange={(e) => setText(e.target.value)} maxLength={200}
+              placeholder="…or type a goal, e.g. Smooth hands on the elevator"
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addText(); } }} />
+            <button type="button" className="rc-btn" onClick={addText} disabled={!text.trim()}>Add</button>
+          </div>
         </div>
       )}
-      <div className="rc-muted fg-editor__hint">
-        A goal linked to a rule closes by itself once it's met on 3 flights in a row; a typed one is asked about on each next flight.
-      </div>
+
+      {open?.length > 0 && (
+        <div className="fg-open">
+          <div className="fg-open__label">Already working on</div>
+          <ul>
+            {open.map((g) => (
+              <li key={g.id}>
+                <span className="fg-text">{g.text}</span>
+                {g.rule_title && <Progress3 streak={g.streak} needed={g.needed} />}
+                <button type="button" className="rc-linkbtn fg-open__close" onClick={() => close(g)}
+                  title="No longer needed: close it">close</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -130,14 +190,15 @@ export function FocusCard({ name, canEdit }) {
   const set = async (g, status) => { await api.setFocusStatus(g.id, status).catch(() => {}); load(); };
   return (
     <div className="card fg-card" data-tour="pg-focus">
-      <h3>{canEdit ? `${d.trainee?.name || name}'s focus` : "Your focus"}</h3>
+      <h3>🎯 {canEdit ? `${d.trainee?.name || name}'s focus` : "Your focus"}</h3>
       {d.open.length === 0 && <p className="muted">Nothing open right now.</p>}
       <ul className="fg-list">
         {d.open.map((g) => (
-          <li key={g.id}>
+          <li key={g.id} className={"fg-card__goal" + (g.rule_title ? " is-rule" : " is-typed")}>
             <div className="fg-row">
+              <span className="fg-goal__icon" aria-hidden>{g.rule_title ? "📏" : "✍"}</span>
               <span className="fg-text">{g.text}</span>
-              {g.rule_title && <Progress3 streak={g.streak} needed={g.needed} />}
+              {g.rule_title && <Progress3 streak={g.streak} needed={g.needed} label />}
               {canEdit && (
                 <span className="fg-actions">
                   <button type="button" className="ghost" onClick={() => set(g, "achieved")}>Mark achieved</button>

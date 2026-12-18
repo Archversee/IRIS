@@ -46,6 +46,9 @@ async def goals(trainee_id: UUID | None = None, name: str | None = None, user: d
     try:
         async with db.acquire() as conn:
             t = await _trainee_for(conn, user, trainee_id, name)
+            # counts worked out afresh (a flight deleted or a sign-off changed since stays right)
+            for gid in await conn.fetch("select id from focus_goals where trainee_id=$1 and rule_title is not null", t["id"]):
+                await focus.recompute(conn, gid["id"])
             rows = await conn.fetch(
                 f"select g.*, {access.ACCOUNT_NAME.format(u='u')} as set_by from focus_goals g "
                 "left join users u on u.id = g.set_by_id where g.trainee_id=$1 order by g.created_at desc", t["id"])

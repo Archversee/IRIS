@@ -1,10 +1,12 @@
 """Session CRUD."""
 import logging
+
+import asyncpg
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .. import access, db, deleted_sessions, mavis_bridge, videos, voice
+from .. import access, db, deleted_sessions, focus, mavis_bridge, videos, voice
 from ..auth import current_user, optional_user
 from ..catalog import lesson_title
 from ..schemas import Session, SessionCreate, SessionUpdate
@@ -193,6 +195,10 @@ async def delete_session(session_id: UUID, user: dict = Depends(current_user)):
         async with db.acquire() as conn:
             files = await videos.session_files(conn, session_id)
             voice_folders = await voice.folders_of(conn, session_id)     # before its rows go with it
+            try:        # focus goals checked on this flight: their count is worked out again after
+                goals_checked = await focus.checked_on(conn, session_id)
+            except asyncpg.UndefinedTableError:
+                goals_checked = []
             result = await conn.execute("delete from sessions where id = $1", session_id)
     except BaseException:
         deleted_sessions.discard(session_id)     # still there: keep saving its data
@@ -202,3 +208,7 @@ async def delete_session(session_id: UUID, user: dict = Depends(current_user)):
     await deleted_sessions.remember(session_id)
     videos.delete_files(files)
     voice.delete_folders(voice_folders)     # MAVIS's voice copied for Review (app/voice.py)
+    if goals_checked:                        # its checks went with it: count the goals again without them
+        async with db.acquire() as conn:
+            for gid in goals_checked:
+                await focus.recompute(conn, gid)

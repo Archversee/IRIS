@@ -28,6 +28,11 @@ def main() -> int:
     check("didn't apply", rule_outcome(res, "Flaps") == ("not_applicable", 0))
     check("rule not in this lesson", rule_outcome(res, "Vfe") == ("not_applicable", 0))
 
+    dup = [{"title": "Height in steep turns", "verdict": "pass", "violations": []},
+           {"title": "  height in steep  turns.", "verdict": "fail", "violations": [{}, {}, {}]}]
+    check("same rule worded slightly differently: counted together", rule_outcome(dup, "Height in Steep Turns") == ("broken", 3))
+    check("... met when none broken", rule_outcome(dup[:1], "height in steep turns.") == ("met", 0))
+
     check("3 in a row -> achieved at the 3rd", streak_of(["met", "met", "met"]) == (3, 2))
     check("not applicable is skipped", streak_of(["met", "not_applicable", "met", "met"]) == (3, 3))
     check("broken starts again", streak_of(["met", "met", "broken", "met", "met"]) == (2, None))
@@ -37,6 +42,7 @@ def main() -> int:
 
     new = clean_new([{"text": "  Height in   steep turns ", "rule_title": "Height"}, {"text": "height in steep turns", "rule_title": "Height"},
                      {"text": ""}, {"text": "Smooth on the elevator"}, {"text": "a"}, {"text": "b"}])
+    check("a repeat with the rule worded differently", len(clean_new([{"text": "Height", "rule_title": "Height."}, {"text": "height", "rule_title": "height"}])) == 1)
     check("trimmed, no blanks or repeats, at most 3", [n["text"] for n in new] == ["Height in steep turns", "Smooth on the elevator", "a"], new)
     check("rule link kept / none for typed", new[0]["rule_title"] == "Height" and new[1]["rule_title"] is None)
 
