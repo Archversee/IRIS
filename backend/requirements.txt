@@ -9,5 +9,7 @@ pyyaml>=6.0
 # workload index: LHIPA (app/lhipa.py) wavelet transform
 numpy>=1.26
 PyWavelets>=1.6
+# trained early-warning model (app/ml_models.py, the ML test page: app/ml_lab.py)
+scikit-learn>=1.4
 # Live Monitor window capture (routers/capture.py) -- Windows only
 windows-capture>=2.0; sys_platform == "win32"

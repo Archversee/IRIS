@@ -3,7 +3,7 @@ import { NavLink, useLocation } from "react-router-dom";
 import LessonTree from "./LessonTree.jsx";
 import SettingsPanel from "./SettingsPanel.jsx";
 import { RoleTag, ROLE_LABELS, useAuth } from "../auth/AuthContext.jsx";
-import { HomeIcon, PlaneIcon, BookIcon, PulseIcon, ListIcon, ReviewIcon, GearIcon, UsersIcon, UploadIcon, ChecklistIcon, PodiumIcon, TrendIcon, TargetIcon, ToolsIcon, ChevronIcon, HelpIcon } from "./SidebarIcons.jsx";
+import { HomeIcon, PlaneIcon, BookIcon, PulseIcon, ListIcon, ReviewIcon, GearIcon, UsersIcon, UploadIcon, ChecklistIcon, PodiumIcon, TrendIcon, FlaskIcon, TargetIcon, ToolsIcon, ChevronIcon, HelpIcon } from "./SidebarIcons.jsx";
 import { useTour } from "../tour/TourProvider.jsx";
 import { api } from "../api/client.js";
 
@@ -41,12 +41,14 @@ const SECTIONS = [
     links: [
       { to: "/monitor", path: "/monitor", label: "Live Monitor", icon: <PulseIcon /> },
       // Review: a group link (goes to Sessions) with Sessions and Progress as its sub tabs
-      { to: "/sessions", label: "Review", icon: <ReviewIcon />, also: ["/sessions", "/progress", "/signoff"],
+      { to: "/sessions", label: "Review", icon: <ReviewIcon />, also: ["/sessions", "/progress", "/signoff", "/ml-test"],
         children: [
           { to: "/sessions", path: "/sessions", label: "Sessions", icon: <ListIcon /> },
           // instructors' daily queue of flights to sign off; the badge counts them
           { to: "/signoff", path: "/signoff", label: "Sign-off", icon: <ChecklistIcon />, roles: SOP_ROLES, badge: "signoff" },
           { to: "/progress", path: "/progress", label: "Progress", icon: <TrendIcon /> },
+          // made-up flights that train and test the early-warning model (kept apart from real ones)
+          { to: "/ml-test", path: "/ml-test", label: "ML test", icon: <FlaskIcon />, roles: SOP_ROLES },
         ] },
     ],
   },

@@ -110,3 +110,47 @@ create table if not exists ml_exports (
     created_by      text,
     created_at      timestamptz not null default now()
 );
+
+-- ---------------------------------------------------------------------
+-- The ML test page (backend/app/ml_lab.py): made-up flights, kept APART
+-- from real ones. They're generated in memory and never written to
+-- sessions / flight_data / eye_tracking_data / rule_results or any other
+-- flight table, so they can't show up in Sessions, Review, Progress,
+-- Sign-off or an export. Only what the page shows is kept here.
+-- ---------------------------------------------------------------------
+create table if not exists ml_lab_runs (
+    id              uuid primary key default gen_random_uuid(),
+    params          jsonb not null default '{}',     -- {flights, seed, null_check}
+    status          text not null default 'running' check (status in ('running', 'done', 'failed')),
+    summary         jsonb,                           -- the test data, the ML test, the leak check, real flights
+    error           text,
+    created_by_id   uuid references users(id) on delete set null,
+    created_by      text,
+    created_at      timestamptz not null default now(),
+    finished_at     timestamptz
+);
+
+-- one row per made-up flight of a run (only the latest run's are kept): what the page lists and draws
+create table if not exists ml_lab_flights (
+    run_id          uuid not null references ml_lab_runs(id) on delete cascade,
+    idx             integer not null,
+    summary         jsonb not null,
+    view            jsonb not null,                  -- 1 s series, breaches, would-be warnings, lapses, gusts
+    primary key (run_id, idx)
+);
+
+-- trained early-warning models. The active one runs silently on every real flight next to the
+-- trend check (app/ml_shadow.py). trained_on 'synthetic' until there are enough real flights.
+create table if not exists ml_models (
+    id              uuid primary key default gen_random_uuid(),
+    version         text not null unique,            -- e.g. gbt-synth-20261218-1
+    trained_on      text not null check (trained_on in ('synthetic', 'real')),
+    lab_run_id      uuid references ml_lab_runs(id) on delete set null,
+    features        text not null,                   -- trend | full (flightmodel/columns.py)
+    threshold       real not null,
+    info            jsonb not null default '{}',
+    model           bytea not null,
+    active          boolean not null default false,
+    created_at      timestamptz not null default now()
+);
+create unique index if not exists ml_models_one_active on ml_models (active) where active;

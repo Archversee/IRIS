@@ -33,7 +33,7 @@ from uuid import UUID
 
 import yaml
 
-from . import db, skills
+from . import db, ml_models, skills
 from .aoi_roles import role_of
 from .config import settings
 from .incidents import _t, gaze_target
@@ -128,10 +128,10 @@ async def _load(conn, sid: UUID) -> dict | None:
             "events": events, "eye": eye, "zones": zones, "callouts": calls}
 
 
-def _fingerprint(d: dict) -> str:
+def _fingerprint(d: dict, version: str = MODEL.version) -> str:
     ev, fl = d["ev"], d["flight"]
     verdicts = [(r["rule_id"], r["title"], r["instructor_verdict"]) for r in d["results"]]
-    raw = json.dumps([MODEL.version, ff.FORMAT_VERSION, str(ev["id"]) if ev else None, len(fl),
+    raw = json.dumps([version, ff.FORMAT_VERSION, str(ev["id"]) if ev else None, len(fl),
                       fl[-1]["ts"].isoformat() if fl else None, len(d["eye"]), len(d["callouts"]), verdicts,
                       d.get("baseline_from")], default=str)
     return hashlib.sha1(raw.encode()).hexdigest()
@@ -229,67 +229,118 @@ def _onsets(d: dict) -> dict:
 
 # ------------------------------------------------------------------ the shadow run
 async def run(session_id: UUID, *, force: bool = False) -> dict:
-    """The flight's shadow run, computed if missing or out of date. -> the shadow_runs row as a dict."""
+    """The flight's shadow runs -- the trend check and, if there is one, the trained model in use
+    (app/ml_models.py) -- computed if missing or out of date. -> the trend check's shadow_runs row."""
+    trained = await ml_models.active()
     async with db.acquire() as conn:
         d = await _load(conn, session_id)
         if d is None:
             raise LookupError("No such flight")
         base, used = await _baseline_before(conn, d["session"])
         d["baseline_from"] = used
-        fp = _fingerprint(d)
-        old = await conn.fetchrow("select * from shadow_runs where session_id = $1 and model_version = $2",
-                                  session_id, MODEL.version)
-        if old and old["fingerprint"] == fp and not force:
-            return _out(old)
+        fps = {MODEL.version: _fingerprint(d)}
+        if trained is not None:
+            fps[trained.version] = _fingerprint(d, trained.version)
+        old = {r["model_version"]: r for r in await conn.fetch(
+            "select * from shadow_runs where session_id = $1 and model_version = any($2)", session_id, list(fps))}
+        stale = [v for v, fp in fps.items() if force or v not in old or old[v]["fingerprint"] != fp]
+        if not stale:
+            return _out(old[MODEL.version])
+        ctx = await _context(conn, d, used) if d["ev"] is not None else {}
     err = None
     if d["ev"] is None:
         err = "not_checked"
     elif not d["flight"]:
         err = "no_flight_data"
-    rows, fs, preds, record, watched, signals = [], None, [], None, {}, {}
+    rows, signals, out = [], {}, {}
     if err is None:
         rows, fs = replay(d, base)
-        wt = ff.WarningTracker()
-        for r in rows:
-            p = MODEL.predict(r)
-            w = wt.feed(r, p)
-            if not r["demo"] and not r["paused"]:
-                k = _key(r)
-                watched[k] = watched.get(k, 0) + 1          # rows are a second apart
-            if (p and p["p20"] >= STORE_P20) or w:
-                preds.append((session_id, MODEL.version, datetime.fromtimestamp(r["t"], tz=timezone.utc),
-                              r["rule_id"], r["rule_title"] or "(untitled rule)", r["metric"],
-                              p["p5"] if p else None, p["p10"] if p else None, p["p20"] if p else None,
-                              r["time_to_limit_s"], w is not None))
-        record = ff.track_record(wt.warnings, _onsets(d), watched=watched)
-        record["model"] = {"version": MODEL.version, "name": MODEL.name}
         signals = fs.signal_summary()
+        onsets = _onsets(d)
+        if MODEL.version in stale:
+            out[MODEL.version] = _score(session_id, rows, MODEL.version, MODEL.name, MODEL.predict, onsets)
+        if trained is not None and trained.version in stale:
+            for r in rows:
+                r.update(ctx)
+            from flightmodel.events import p10
+            probs = trained.predict_rows(rows)
+            prob = {id(r): float(x) for r, x in zip(rows, probs)}
+
+            def pred(r, _thr=trained.threshold):
+                if r.get("in_breach"):
+                    return None
+                return {"p5": None, "p10": p10(prob[id(r)], _thr), "p20": None}
+            out[trained.version] = _score(session_id, rows, trained.version, trained.info.get("name") or "Test model",
+                                          pred, onsets, store=lambda p: p["p10"] is not None and p["p10"] >= 0.1)
+    else:
+        out = {v: ([], {}, None) for v in stale}
+    result = None
     async with db.acquire() as conn:
         async with conn.transaction():
-            await conn.execute("delete from shadow_predictions where session_id = $1 and model_version = $2",
-                               session_id, MODEL.version)
-            if preds:
-                await conn.copy_records_to_table(
-                    "shadow_predictions", records=preds,
-                    columns=["session_id", "model_version", "t", "rule_id", "rule_title", "metric", "p5", "p10",
-                             "p20", "time_to_limit_s", "warned"])
-            row = await conn.fetchrow(
-                "insert into shadow_runs (session_id, model_version, format_version, evaluation_id, fingerprint, "
-                "n_rows, rule_seconds, signals, record, error, created_at) "
-                "values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now()) "
-                "on conflict (session_id, model_version) do update set format_version = excluded.format_version, "
-                "evaluation_id = excluded.evaluation_id, fingerprint = excluded.fingerprint, n_rows = excluded.n_rows, "
-                "rule_seconds = excluded.rule_seconds, signals = excluded.signals, record = excluded.record, "
-                "error = excluded.error, created_at = now() returning *",
-                session_id, MODEL.version, ff.FORMAT_VERSION, d["ev"]["id"] if d["ev"] else None, fp, len(rows),
-                json.dumps({str(k): v for k, v in watched.items()}), json.dumps(signals),
-                json.dumps(record, default=str) if record is not None else None, err)
-            if signals and d["session"].get("pilot_user_id"):
+            for version, (preds, watched, record) in out.items():
+                await conn.execute("delete from shadow_predictions where session_id = $1 and model_version = $2",
+                                   session_id, version)
+                if preds:
+                    await conn.copy_records_to_table(
+                        "shadow_predictions", records=preds,
+                        columns=["session_id", "model_version", "t", "rule_id", "rule_title", "metric", "p5", "p10",
+                                 "p20", "time_to_limit_s", "warned"])
+                row = await conn.fetchrow(
+                    "insert into shadow_runs (session_id, model_version, format_version, evaluation_id, fingerprint, "
+                    "n_rows, rule_seconds, signals, record, error, created_at) "
+                    "values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now()) "
+                    "on conflict (session_id, model_version) do update set format_version = excluded.format_version, "
+                    "evaluation_id = excluded.evaluation_id, fingerprint = excluded.fingerprint, n_rows = excluded.n_rows, "
+                    "rule_seconds = excluded.rule_seconds, signals = excluded.signals, record = excluded.record, "
+                    "error = excluded.error, created_at = now() returning *",
+                    session_id, version, ff.FORMAT_VERSION, d["ev"]["id"] if d["ev"] else None, fps[version],
+                    len(rows), json.dumps({str(k): v for k, v in watched.items()}), json.dumps(signals),
+                    json.dumps(record, default=str) if record is not None else None, err)
+                if version == MODEL.version:
+                    result = row
+            if signals and d["session"].get("pilot_user_id") and MODEL.version in out:
                 await _update_baseline(conn, d["session"]["pilot_user_id"])
-    log.info("shadow run %s (%s): %s", session_id, MODEL.version,
-             err or f"{len(rows)} rows, {record['breaches']} breaches, {record['caught']} warned of, "
-                     f"{record['warnings']} warnings")
-    return _out(row)
+        if result is None:
+            result = await conn.fetchrow("select * from shadow_runs where session_id = $1 and model_version = $2",
+                                         session_id, MODEL.version)
+    for version, (_p, _w, record) in out.items():
+        log.info("shadow run %s (%s): %s", session_id, version,
+                 err or f"{len(rows)} rows, {record['breaches']} breaches, {record['caught']} warned of, "
+                         f"{record['warnings']} warnings")
+    return _out(result)
+
+
+def _score(session_id, rows, version, name, predict, onsets, store=None):
+    """One predictor over the flight's rows: (predictions to store, rule seconds watched, track record)."""
+    wt = ff.WarningTracker()
+    preds, watched = [], {}
+    store = store or (lambda p: p["p20"] >= STORE_P20)
+    for r in rows:
+        p = predict(r)
+        w = wt.feed(r, p)
+        if not r["demo"] and not r["paused"]:
+            k = _key(r)
+            watched[k] = watched.get(k, 0) + 1          # rows are a second apart
+        if (p and store(p)) or w:
+            preds.append((session_id, version, datetime.fromtimestamp(r["t"], tz=timezone.utc),
+                          r["rule_id"], r["rule_title"] or "(untitled rule)", r["metric"],
+                          p["p5"] if p else None, p["p10"] if p else None, p["p20"] if p else None,
+                          r["time_to_limit_s"], w is not None))
+    record = ff.track_record(wt.warnings, onsets, watched=watched)
+    record["model"] = {"version": version, "name": name}
+    return preds, watched, record
+
+
+async def _context(conn, d: dict, used: list) -> dict:
+    """The flight-level columns of its rows (the ones a trained model also uses)."""
+    sess, ev = d["session"], d["ev"]
+    started = sess.get("started_at") or sess.get("created_at")
+    prev = await conn.fetchval(
+        "select max(coalesce(started_at, created_at)) from sessions where pilot_user_id = $1 and "
+        "coalesce(started_at, created_at) < $2", sess.get("pilot_user_id"), started) if sess.get("pilot_user_id") else None
+    return {"lesson_id": ev.get("lesson_id") or sess.get("lesson_id"), "strictness": ev.get("strictness"),
+            "days_since_last_flight": round((started - prev).total_seconds() / 86400, 2) if prev and started else None,
+            "has_eye": bool(d["eye"]), "baseline_flights": len(used)}
 
 
 async def _update_baseline(conn, user_id: UUID) -> None:
@@ -350,21 +401,14 @@ async def build(conn, session_id: UUID) -> tuple[list[dict], dict]:
     rules_hash = hashlib.sha1(json.dumps(_j(ev["rules"]), sort_keys=True, default=str).encode()).hexdigest()[:12]
     steps = [(e["start_ts"].timestamp(), e["end_ts"].timestamp() if e["end_ts"] else float("inf"), e)
              for e in d["events"]]
-    started = sess.get("started_at") or sess.get("created_at")
-    prev = await conn.fetchval(
-        "select max(coalesce(started_at, created_at)) from sessions where pilot_user_id = $1 and "
-        "coalesce(started_at, created_at) < $2", sess.get("pilot_user_id"), started) if sess.get("pilot_user_id") else None
-    ctx = {
+    ctx = {**await _context(conn, d, used),
         "format_version": ff.FORMAT_VERSION, "session_id": str(session_id),
         "trainee_key": str(anon) if anon else None, "instructor_key": str(instructor) if instructor else None,
         "school_id": str(sess["school_id"]) if sess.get("school_id") else None,
         "aircraft_profile": ev.get("aircraft_profile") or sess.get("aircraft_profile"),
         "sim_source": sess.get("sim_source"), "sim_adapter": sess.get("sim_adapter"),
-        "mavis_version": sess.get("mavis_version"), "lesson_id": ev.get("lesson_id") or sess.get("lesson_id"),
-        "mode": sess.get("mode"), "strictness": ev.get("strictness"), "rules_hash": rules_hash,
-        "days_since_last_flight": round((started - prev).total_seconds() / 86400, 2) if prev and started else None,
+        "mavis_version": sess.get("mavis_version"), "mode": sess.get("mode"), "rules_hash": rules_hash,
         "clock_synced": bool(sess.get("eye_clock_corrected")) if sess.get("eye_clock_corrected") is not None else None,
-        "has_eye": bool(d["eye"]), "baseline_flights": len(used),
     }
     for r in rows:
         st = next((e for a, b, e in steps if a <= r["t"] < b), None)

@@ -4,6 +4,11 @@ Makes realistic made-up flights, shaped on a real IRIS export, so the ML pipelin
 are enough real flights. **What a model learns from them is only as true as the generator's assumptions:** use them
 to test the pipeline and to compare models fairly, not to conclude what will work on real trainees.
 
+**In IRIS:** you don't need any of the commands below. **Review → ML test → Make test flights and train** (admins)
+does it all inside IRIS: it makes the flights in memory (kept apart from real ones: they're never written to the
+flight tables), runs the ML test, and puts the trained model to work silently on your real flights.
+The commands below are for working outside IRIS.
+
 | File | What it does |
 |---|---|
 | `synth_flights.py` | Makes N flights (default 300) in the format of IRIS's "Download all flight data". The same `--seed` gives exactly the same flights. |

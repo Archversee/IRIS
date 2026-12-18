@@ -276,3 +276,61 @@ For studying the real data's shape and generating realistic made-up flights to t
 
 Every export is recorded in `ml_exports` (dataset `raw`).
 
+## 14. The ML test page and the test model (trained on made-up flights)
+
+**Review → ML test** (instructors view it; admins run it): `frontend/src/pages/MlTest.jsx`, `backend/app/ml_lab.py`.
+
+**Kept apart from real data, in the same database.** One button (admins), **Make test flights and train**, runs
+in the background, about 3–4 minutes for 300 flights:
+1. **Generate.** It makes N flights in memory (`ml/synthetic/synth_flights.py`, same seed → same flights), each
+   checked by MAVIS's rule engine.
+2. **Replay.** It runs them through the real feature code (`ml_shadow.replay`).
+3. **Test.** It tests the trend baseline against two trained models, split by trainee: flight state only, and with
+   gaze and workload.
+4. **Leak check.** The same flights in a null world where gaze means nothing. "Clean" when gaze adds ≤ 0.01 PR-AUC
+   there.
+5. **Train.** The better model is trained on all the flights.
+6. **Real check.** The model and the baseline are scored on the real checked flights.
+
+The made-up flights are **never written** to `sessions`, `flight_data`, `eye_tracking_data`, `rule_results` or any
+other flight table, so they can't appear in Sessions, Review, Progress, Sign-off, the silent test or an export.
+Only what the page shows is kept:
+- `ml_lab_runs.summary`
+- the latest run's flights in `ml_lab_flights`: a 1 s series, breaches with their cause, both predictors' would-be
+  warnings and risk
+- the model in `ml_models` (pickled; `trained_on = 'synthetic'`)
+
+**The test model in use.** The new model is made active (`ml_models.active`, at most one). From then on
+`ml_shadow.run` runs it on every real flight **next to the trend check**, from the same replay:
+- `shadow_runs` / `shadow_predictions` rows with `model_version` = its version
+- its p10 = min(1, 0.5 × probability / threshold), with the threshold chosen on the made-up flights so it makes no
+  more warnings than the trend check
+- the same `WarningTracker` decides its would-be warnings
+
+It never speaks: MAVIS's live loop still runs only the silent trend check (§13). Admins can switch it off ("Use it
+on real flights"), and only the trend check runs then.
+
+**On the page:**
+- the model in use
+- results on the test flights: ROC-AUC, PR-AUC, warned of (of the warnable), median lead, warnings, right, false
+  alarms per hour; breaches by rule and by cause
+- the leak check
+- **On your real flights:** the trend check against the model in use, from their shadow runs; and per second, PR-AUC
+  on the real checked flights
+- **Test flights:** a list filtered by trainee and lesson. Opening one shows the value with the broken rules'
+  limits, breaches in red, attention lapses in grey, and each predictor's risk and would-be warnings.
+
+**Shared model code:** `ml/flightmodel` (numpy + scikit-learn; `scikit-learn` is now in
+`backend/requirements.txt`).
+- `columns`: TREND / GAZE features, rule- and person-relative
+- `data.Dataset`: rows → compact arrays
+- `train.TrainedModel`: fit, predict, save
+- `oof_scores`: cross-validation by trainee
+- `events`: the silent test's warning rule for any score
+
+`ml/synthetic/ml_test.py` uses the same code, so the page and the command line give the same numbers.
+
+**Next, with real data:** once real flights are numerous enough (and the "On your real flights" numbers are
+steady), train on them instead. `trained_on = 'real'` is already allowed. Keep the made-up flights for the leak
+check and as a fixed benchmark.
+

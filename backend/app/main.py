@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import (access, auth, db, deleted_sessions, eye_clock, incident_explain, mavis_bridge, ml_shadow, recordings,
+from . import (access, auth, db, deleted_sessions, eye_clock, incident_explain, mavis_bridge, ml_lab, ml_shadow, recordings,
                schools, videos, voice)
 from .config import settings
 from .routers import (accounts, adapter, aoi_zones, analytics, capture, data, debrief, incidents, ingest, leaderboard, progress,
@@ -46,6 +46,7 @@ async def lifespan(app: FastAPI):
     await schools.ensure_schema()  # schools; school / aircraft profile / sim adapter on flights; who signed off (id)
     await signoff.ensure_schema()  # how each flight was signed off (Sign-off queue: via, review_seconds)
     await ml_shadow.ensure_schema()  # ML groundwork: skill codes, trainee baselines, silent early-warning runs
+    await ml_lab.ensure_schema()  # the ML test page: a run cut short by a restart is marked failed
     # Background WS client into MAVIS -- reconnects on its own if MAVIS
     # isn't up yet/goes away, so this never blocks IRIS's own startup or
     # crashes the app when MAVIS is offline. See docs/INTEGRATION_PLAN.md §1b.

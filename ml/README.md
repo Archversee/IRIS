@@ -9,7 +9,12 @@ package is imported by:
 - **MAVIS** (`MAVIS/ai-instructor/runtime/sop_live.py`) during a flight: the same predictor, running
   silently
 
-Standard library only. Self-test, from this folder:
+`flightmodel/` trains and judges early-warning models on those rows (numpy + scikit-learn): the ML test page
+(`backend/app/ml_lab.py`) and the trained model running silently on real flights (`backend/app/ml_models.py`).
+
+`synthetic/` makes realistic made-up flights to test with (see its README).
+
+`flightfeatures` is standard library only. Self-test, from this folder:
 
     python -m flightfeatures.selftest
 

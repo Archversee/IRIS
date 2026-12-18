@@ -30,9 +30,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from .. import access, db, mavis_bridge, ml_raw_export, ml_shadow
+from .. import access, db, mavis_bridge, ml_lab, ml_models, ml_raw_export, ml_shadow
 from ..auth import require_admin
 from .rule_results import require_instructor
 
@@ -52,39 +53,50 @@ def _since(days: int) -> datetime:
     return datetime.now(timezone.utc) - timedelta(days=days) if days else datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
-async def _flights(conn, user: dict, since: datetime) -> list[dict]:
-    """Flights the user may see, in the period, oldest first, with whether their run is up to date
-    (cheap check; the run itself compares a full fingerprint)."""
+async def _flights(conn, user: dict, since: datetime, version: str | None = None) -> list[dict]:
+    """Flights the user may see, in the period, oldest first, with whether their runs are up to date
+    (cheap check; the run itself compares a full fingerprint): the trend check's and, if a trained
+    model is in use, its too. record / n_rows / error are those of `version` (default: the trend check)."""
+    active = await conn.fetchval("select version from ml_models where active") \
+        if await conn.fetchval("select to_regclass('ml_models') is not null") else None
+    trained = active if ml_models.available() is None else None
     rows = await conn.fetch(f"""
         with ev as (select distinct on (session_id) id, session_id, created_at
                       from flight_evaluations order by session_id, created_at desc)
         select s.id, coalesce(s.started_at, s.created_at) as at, ev.id as evaluation_id,
-               r.session_id is not null as has_run, r.error, r.created_at as run_at, r.evaluation_id as run_eval,
-               r.format_version, r.record, r.n_rows,
+               v.error, v.record, v.n_rows, v.session_id is not null as has_view,
                greatest(ev.created_at, (select max(x.reviewed_at) from rule_results x where x.evaluation_id = ev.id))
-                   as checked_at
+                   as checked_at,
+               r.created_at as run_at, r.evaluation_id as run_eval, r.format_version,
+               m.created_at as m_at, m.evaluation_id as m_eval, m.format_version as m_format
           from sessions s
           left join ev on ev.session_id = s.id
           left join shadow_runs r on r.session_id = s.id and r.model_version = $3
+          left join shadow_runs m on m.session_id = s.id and m.model_version = $5
+          left join shadow_runs v on v.session_id = s.id and v.model_version = $6
          where {access.visible_sql(user, '$1')} and coalesce(s.started_at, s.created_at) >= $2
            and s.id::text <> $4
          order by coalesce(s.started_at, s.created_at)""",
-        user["id"], since, ml_shadow.MODEL.version, mavis_bridge.current_session_id() or "")
+        user["id"], since, ml_shadow.MODEL.version, mavis_bridge.current_session_id() or "", trained or "",
+        version or ml_shadow.MODEL.version)
     out = []
+    fmt = ml_shadow.ff.FORMAT_VERSION
     for r in rows:
         f = dict(r)
-        f["fresh"] = (f["has_run"] and f["format_version"] == ml_shadow.ff.FORMAT_VERSION
-                      and f["run_eval"] == f["evaluation_id"]
-                      and (f["checked_at"] is None or f["run_at"] >= f["checked_at"]))
+        ok = lambda at, ev, fv: (at is not None and fv == fmt and ev == f["evaluation_id"]   # noqa: E731
+                                 and (f["checked_at"] is None or at >= f["checked_at"]))
+        f["fresh"] = ok(f["run_at"], f["run_eval"], f["format_version"]) and \
+            (trained is None or ok(f["m_at"], f["m_eval"], f["m_format"]))
         out.append(f)
     return out
 
 
 @router.get("/ml/early-warning")
-async def early_warning(days: int = 30, user: dict = Depends(require_instructor)):
+async def early_warning(days: int = 30, model: str | None = None, user: dict = Depends(require_instructor)):
+    """model: a trained model's version (the ML test page) -- default the trend check."""
     since = _since(days)
     async with db.acquire() as conn:
-        flights = await _flights(conn, user, since)
+        flights = await _flights(conn, user, since, model)
     stale = [f for f in flights if not f["fresh"]]
     for f in stale[:RUN_PER_CALL]:
         try:
@@ -93,9 +105,9 @@ async def early_warning(days: int = 30, user: dict = Depends(require_instructor)
             log.exception("shadow run of %s failed", f["id"])
     if stale:
         async with db.acquire() as conn:
-            flights = await _flights(conn, user, since)
+            flights = await _flights(conn, user, since, model)
     pending = sum(1 for f in flights if not f["fresh"])
-    runs = [f for f in flights if f["fresh"] and not f["error"]]
+    runs = [f for f in flights if f["fresh"] and f["has_view"] and not f["error"]]
     tot = {"breaches": 0, "caught": 0, "warnings": 0, "right": 0, "rule_hours": 0.0, "rows": 0}
     leads, by_metric, by_rule, sources = [], {}, {}, {}
     for f in runs:
@@ -119,7 +131,8 @@ async def early_warning(days: int = 30, user: dict = Depends(require_instructor)
     fa = tot["warnings"] - tot["right"]
     order = lambda g: (-g["breaches"], -g["warnings"], str(g["label"]))   # noqa: E731
     return {
-        "days": days, "model": {"version": ml_shadow.MODEL.version, "name": ml_shadow.MODEL.name},
+        "days": days, "model": {"version": model or ml_shadow.MODEL.version,
+                                "name": ml_shadow.MODEL.name if not model else "Test model (made-up flights)"},
         "scope": "everyone" if user["role"] == "admin" else "yours",
         "flights": {"total": len(flights), "run": len(runs), "pending": pending,
                     "not_checked": sum(1 for f in flights if f["fresh"] and f["error"] == "not_checked"),
@@ -243,4 +256,51 @@ async def raw_export(days: int = 0, eye: bool = True, training_rows: bool = True
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
     return FileResponse(path, media_type="application/zip", filename=f"iris_flights_{stamp}.zip",
                         background=BackgroundTask(os.remove, path))
+
+
+# ------------------------------------------------------------------ the ML test page (app/ml_lab.py)
+class LabRun(BaseModel):
+    flights: int = 300
+    seed: int = 7
+    null_check: bool = True
+
+
+class LabModel(BaseModel):
+    version: str | None = None       # None: no trained model in use (the trend check alone)
+
+
+@router.get("/ml/lab")
+async def lab_state(user: dict = Depends(require_instructor)):
+    return await ml_lab.state()
+
+
+@router.post("/ml/lab/run", status_code=202)
+async def lab_run(body: LabRun, user: dict = Depends(require_admin)):
+    try:
+        run_id = await ml_lab.start(body.flights, body.seed, body.null_check, user)
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return {"id": str(run_id)}
+
+
+@router.get("/ml/lab/runs/{run_id}/flights")
+async def lab_flights(run_id: UUID, user: dict = Depends(require_instructor)):
+    return await ml_lab.flights(run_id)
+
+
+@router.get("/ml/lab/runs/{run_id}/flights/{idx}")
+async def lab_flight(run_id: UUID, idx: int, user: dict = Depends(require_instructor)):
+    f = await ml_lab.flight(run_id, idx)
+    if f is None:
+        raise HTTPException(404, "No such test flight (only the latest test's flights are kept)")
+    return f
+
+
+@router.put("/ml/lab/model")
+async def lab_model(body: LabModel, user: dict = Depends(require_admin)):
+    try:
+        await ml_lab.set_active(body.version)
+    except LookupError:
+        raise HTTPException(404, "No such model")
+    return await ml_lab.state()
 

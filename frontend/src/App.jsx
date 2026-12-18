@@ -7,6 +7,7 @@ import Review from "./pages/Review.jsx";
 import LiveSession from "./pages/LiveSession.jsx";
 import Analytics from "./pages/Analytics.jsx";
 import Progress from "./pages/Progress.jsx";
+import MlTest from "./pages/MlTest.jsx";
 import SignOff from "./pages/SignOff.jsx";
 import AoiEditor from "./pages/AoiEditor.jsx";
 import LiveCoach from "./live/LiveCoach.jsx";
@@ -60,6 +61,8 @@ export default function App() {
           <Route path="/monitor" element={<LiveSession />} />
           <Route path="/sessions" element={<div className="container"><Sessions /></div>} />
           <Route path="/progress" element={<div className="container"><Progress /></div>} />
+          <Route path="/ml-test" element={SOP_ROLES.includes(user.role)
+            ? <div className="container"><MlTest /></div> : <Navigate to="/" replace />} />
           <Route path="/signoff" element={SOP_ROLES.includes(user.role)
             ? <div className="container"><SignOff /></div> : <Navigate to="/" replace />} />
           <Route path="/upload" element={<div className="container"><Upload /></div>} />

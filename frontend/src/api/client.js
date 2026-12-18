@@ -231,7 +231,13 @@ export const api = {
   // how the sign-offs are going (Progress → Instructor dashboard): days 7 / 30 / 90 / 0 = all time
   signoffStats: (days) => req(`/signoff/stats${query({ days })}`),
   // the silent early-warning test (backend/app/routers/ml.py): how the trend predictor would have done
-  earlyWarning: (days) => req(`/ml/early-warning${query({ days })}`),
+  earlyWarning: (days, model) => req(`/ml/early-warning${query({ days, model })}`),
+  // the ML test page (backend/app/ml_lab.py): made-up flights, kept apart from real ones
+  mlLab: () => req("/ml/lab"),
+  mlLabRun: (body) => req("/ml/lab/run", json("POST", body)),
+  mlLabFlights: (runId) => req(`/ml/lab/runs/${runId}/flights`),
+  mlLabFlight: (runId, idx) => req(`/ml/lab/runs/${runId}/flights/${idx}`),
+  mlLabModel: (version) => req("/ml/lab/model", json("PUT", { version })),
   // admins: training data (dataset A) as a zip -> {blob, filename}
   mlExport: (days) => download(`/ml/export${query({ days })}`, "iris_dataset_a.zip"),
   // admins: everything recorded about the flights, anonymised (backend/app/ml_raw_export.py)

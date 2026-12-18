@@ -507,8 +507,70 @@ def near_miss(res: dict, rule: dict) -> bool:
     return all(min(abs((v.get("peak") or 0) - l) for l in lim) <= span for v in res["violations"])
 
 
-def main():
+def generate(flights=300, seed=7, null=False, lessons=None, mavis=None):
+    """Made-up flights in memory. -> (people, iterator of flights); people = (school, instructors, trainees).
+    Each flight: {session_id, trainee, instructor, school, when, end, lesson, rules (the lesson's rule set),
+    mode, skill, flight_no, sim (Sim: rows, eye, calls, events, lapses, gusts, eye_ok, turb), results (MAVIS's
+    post-flight check, with the instructor's override in instructor_verdict), evaluation {id, signed,
+    signed_off_at, review_seconds, seen_share}, causes [{rule, t, cause}]}. Same seed -> same flights."""
     global MAVIS
+    MAVIS = Path(mavis) if mavis else HERE.parents[1] / "MAVIS" / "ai-instructor"
+    if str(MAVIS) not in sys.path:
+        sys.path.insert(0, str(MAVIS))
+    from sop.evaluate import evaluate
+    lessons = lessons or json.loads((HERE / "real_rules.json").read_text())
+    rnd = random.Random(seed)
+    school, instr, trainees = make_people(rnd)
+
+    def it():
+        flown: dict[str, list] = {}
+        for when, tr in schedule(rnd, trainees, flights):
+            prev = flown.setdefault(tr["key"], [])
+            k = len(prev)
+            skill = tr["skill0"] + (0.95 - tr["skill0"]) * (1 - math.exp(-k / tr["learn"]))
+            if prev and (when - prev[-1]).days >= 14:
+                skill -= 0.08                                      # rusty after a break
+            skill = clamp(skill + rnd.gauss(0, 0.04), 0.02, 0.98)
+            prev.append(when)
+            lesson = rnd.choices(["basic04_steep", "basic06_takeoff"], [0.58, 0.42])[0]
+            L = lessons[lesson]
+            sid = str(uuid.UUID(int=rnd.getrandbits(128), version=4))
+            frnd = random.Random(rnd.getrandbits(64))
+            sim = Sim(frnd, tr, skill, lesson, L["rules"], when.timestamp(), null, turb=frnd.uniform(0, 1.6))
+            (fly_steep if lesson == "basic04_steep" else fly_takeoff)(sim)
+            end = when + timedelta(seconds=sim.t)
+            mode = rnd.choices(["trainee", "visitor", "pilot"], [0.85, 0.1, 0.05])[0]
+            # the post-flight check (the same engine, over the recorded samples)
+            res = evaluate(L["rules"], sim.rows, "standard")
+            eid = str(uuid.UUID(int=rnd.getrandbits(128), version=4))
+            inst = next(i for i in instr if i["key"] == tr["instructor"])
+            signed = rnd.random() < 0.85
+            ev = {"id": eid, "signed": signed}
+            ev["signed_off_at"] = end + timedelta(hours=rnd.uniform(2, 30)) if signed else None
+            ev["review_seconds"] = rnd.uniform(90, 400) if signed else None
+            ev["seen_share"] = rnd.uniform(0.5, 1.0) if signed else None
+            rules_by_id = {r.get("id"): r for r in L["rules"]}
+            causes = []
+            for x in res:
+                x["instructor_verdict"] = x["instructor_note"] = x["reviewed_at"] = None
+                if x["verdict"] == "fail" and x["kind"] in ("limit", "band"):
+                    p = (0.3 if near_miss(x, rules_by_id.get(x["rule_id"], {})) else 0.05) * inst["strict"]
+                    if signed and rnd.random() < p:
+                        x["instructor_verdict"], x["instructor_note"] = "pass", "Checklist: not a breach"
+                        x["reviewed_at"] = end + timedelta(hours=3)
+                for v in x["violations"]:
+                    t0 = v["t0"] - when.timestamp()
+                    why = ("lapse" if any(a <= t0 <= b for a, b in sim.lapses) else
+                           "gust" if any(0 <= t0 - g <= 4 for g in sim.gusts) else "drift")
+                    causes.append({"rule": x["title"], "t": round(t0, 1), "cause": why})
+            yield {"session_id": sid, "trainee": tr, "instructor": inst, "school": school, "when": when, "end": end,
+                   "lesson": lesson, "rules": L, "mode": mode, "skill": skill, "flight_no": k + 1, "sim": sim,
+                   "results": res, "evaluation": ev, "causes": causes, "null_world": null}
+
+    return (school, instr, trainees), it()
+
+
+def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
     ap.add_argument("--flights", type=int, default=300)
@@ -518,35 +580,19 @@ def main():
     ap.add_argument("--mavis", default=str(HERE.parents[1] / "MAVIS" / "ai-instructor"),
                     help="MAVIS/ai-instructor folder (its sop/evaluate.py checks the flights)")
     a = ap.parse_args()
-    MAVIS = Path(a.mavis)
-    sys.path.insert(0, str(MAVIS))
-    from sop.evaluate import evaluate, summarize
-    rnd = random.Random(a.seed)
-    lessons = json.loads(Path(a.rules).read_text())
-    school, instr, trainees = make_people(rnd)
+    (school, instr, trainees), flights = generate(a.flights, a.seed, a.null, json.loads(Path(a.rules).read_text()),
+                                                  a.mavis)
+    from sop.evaluate import summarize
     out = Out(Path(a.out))
     for name, h in H.items():
         out.w(name, h)
     for p in instr + trainees:
         out.row("people.csv", {"key": p["key"], "role": p["role"], "instructor_key": p.get("instructor"),
                                "school_id": school})
-    flown: dict[str, list] = {}
-    for n, (when, tr) in enumerate(schedule(rnd, trainees, a.flights)):
-        prev = flown.setdefault(tr["key"], [])
-        k = len(prev)
-        skill = tr["skill0"] + (0.95 - tr["skill0"]) * (1 - math.exp(-k / tr["learn"]))
-        if prev and (when - prev[-1]).days >= 14:
-            skill -= 0.08                                      # rusty after a break
-        skill = clamp(skill + rnd.gauss(0, 0.04), 0.02, 0.98)
-        prev.append(when)
-        lesson = rnd.choices(["basic04_steep", "basic06_takeoff"], [0.58, 0.42])[0]
-        L = lessons[lesson]
-        sid = str(uuid.UUID(int=rnd.getrandbits(128), version=4))
-        frnd = random.Random(rnd.getrandbits(64))
-        sim = Sim(frnd, tr, skill, lesson, L["rules"], when.timestamp(), a.null, turb=frnd.uniform(0, 1.6))
-        (fly_steep if lesson == "basic04_steep" else fly_takeoff)(sim)
-        end = when + timedelta(seconds=sim.t)
-        mode = rnd.choices(["trainee", "visitor", "pilot"], [0.85, 0.1, 0.05])[0]
+    for n, f in enumerate(flights):
+        sid, tr, when, end, lesson, L, sim = (f["session_id"], f["trainee"], f["when"], f["end"], f["lesson"],
+                                              f["rules"], f["sim"])
+        mode, inst, ev, res = f["mode"], f["instructor"], f["evaluation"], f["results"]
         out.row("sessions.csv", {"id": sid, "aircraft": "Cessna Skyhawk Asobo", "sim_source": "MSFS", "started_at": when,
                                  "ended_at": end, "created_at": when, "lesson_id": lesson, "mode": mode, "source": "mavis",
                                  "eye_clock_corrected": True if sim.eye_ok else None, "school_id": school,
@@ -583,50 +629,32 @@ def main():
                                             "severity": "warning" if c["code"] == "SOP_RULE" else "info",
                                             "who": "coach", "phase": c["phase"], "said": c["said"],
                                             "details": c["details"]})
-        # the post-flight check (the same engine, over the recorded samples)
-        res = evaluate(L["rules"], sim.rows, "standard")
-        eid = str(uuid.UUID(int=rnd.getrandbits(128), version=4))
-        inst = next(i for i in instr if i["key"] == tr["instructor"])
-        signed = rnd.random() < 0.85
         out.row("flight_evaluations.csv", {
-            "id": eid, "session_id": sid, "source": "postflight", "strictness": "standard", "strictness_why": "default",
-            "aircraft_profile": L["aircraft_profile"], "lesson_id": lesson, "lesson_type": L["lesson_type"],
-            "elevation_ft": L["elevation_ft"], "rule_set_ids": json.loads(L["rule_set_ids"]), "rules": L["rules"],
-            "summary": summarize(res), "n_samples": len(sim.rows), "t_first": when, "t_last": end,
-            "created_at": end + timedelta(seconds=5),
-            "signed_off_at": end + timedelta(hours=rnd.uniform(2, 30)) if signed else None,
-            "signed_off_by_key": inst["key"] if signed else None, "signed_off_via": "queue" if signed else None,
-            "review_seconds": rnd.uniform(90, 400) if signed else None,
-            "seen_share": rnd.uniform(0.5, 1.0) if signed else None})
-        rules_by_id = {r.get("id"): r for r in L["rules"]}
-        causes = []
+            "id": ev["id"], "session_id": sid, "source": "postflight", "strictness": "standard",
+            "strictness_why": "default", "aircraft_profile": L["aircraft_profile"], "lesson_id": lesson,
+            "lesson_type": L["lesson_type"], "elevation_ft": L["elevation_ft"],
+            "rule_set_ids": json.loads(L["rule_set_ids"]), "rules": L["rules"], "summary": summarize(res),
+            "n_samples": len(sim.rows), "t_first": when, "t_last": end, "created_at": end + timedelta(seconds=5),
+            "signed_off_at": ev["signed_off_at"], "signed_off_by_key": inst["key"] if ev["signed"] else None,
+            "signed_off_via": "queue" if ev["signed"] else None, "review_seconds": ev["review_seconds"],
+            "seen_share": ev["seen_share"]})
         for i, x in enumerate(res):
-            iv = note = None
-            if x["verdict"] == "fail" and x["kind"] in ("limit", "band"):
-                p = (0.3 if near_miss(x, rules_by_id.get(x["rule_id"], {})) else 0.05) * inst["strict"]
-                if signed and rnd.random() < p:
-                    iv, note = "pass", "Checklist: not a breach"
-            for v in x["violations"]:
-                t0 = v["t0"] - when.timestamp()
-                why = ("lapse" if any(a <= t0 <= b for a, b in sim.lapses) else
-                       "gust" if any(0 <= t0 - g <= 4 for g in sim.gusts) else "drift")
-                causes.append({"rule": x["title"], "t": round(t0, 1), "cause": why})
             out.row("rule_results.csv", {
-                "evaluation_id": eid, "session_id": sid, "rule_id": x["rule_id"], "sort_order": i, "title": x["title"],
-                "kind": x["kind"], "severity": x["severity"], "metric": x["metric"], "layer": x.get("layer"),
-                "requirement": x["requirement"], "verdict": x["verdict"], "summary": x["summary"],
-                "metrics": x["metrics"], "violations": x["violations"], "checks": x["checks"],
-                "source_quote": x.get("source_quote"), "source_page": x.get("source_page"), "instructor_verdict": iv,
-                "instructor_note": note, "reviewed_at": end + timedelta(hours=3) if iv else None,
-                "reviewed_by_key": inst["key"] if iv else None})
-        out.row("truth.csv", {"session_id": sid, "trainee_key": tr["key"], "flight_no": k + 1, "lesson_id": lesson,
-                              "skill": round(skill, 3), "discipline": round(tr["discipline"], 3),
+                "evaluation_id": ev["id"], "session_id": sid, "rule_id": x["rule_id"], "sort_order": i,
+                "title": x["title"], "kind": x["kind"], "severity": x["severity"], "metric": x["metric"],
+                "layer": x.get("layer"), "requirement": x["requirement"], "verdict": x["verdict"],
+                "summary": x["summary"], "metrics": x["metrics"], "violations": x["violations"], "checks": x["checks"],
+                "source_quote": x.get("source_quote"), "source_page": x.get("source_page"),
+                "instructor_verdict": x["instructor_verdict"], "instructor_note": x["instructor_note"],
+                "reviewed_at": x["reviewed_at"], "reviewed_by_key": inst["key"] if x["instructor_verdict"] else None})
+        out.row("truth.csv", {"session_id": sid, "trainee_key": tr["key"], "flight_no": f["flight_no"],
+                              "lesson_id": lesson, "skill": round(f["skill"], 3), "discipline": round(tr["discipline"], 3),
                               "turbulence": round(sim.turb, 2), "full_power": tr["full_power"],
                               "flaps_habit": tr["flaps_habit"],
                               "flaps_mistake": lesson == "basic06_takeoff" and any(
                                   r["flaps_deg"] > 10 for r in sim.rows),
                               "eye_tracker": sim.eye_ok, "lapses": [[round(a, 1), round(b, 1)] for a, b in sim.lapses],
-                              "gusts": [round(g, 1) for g in sim.gusts], "breaches": causes, "null_world": a.null})
+                              "gusts": [round(g, 1) for g in sim.gusts], "breaches": f["causes"], "null_world": a.null})
         if (n + 1) % 25 == 0:
             print(f"{n + 1} flights", flush=True)
     out.close()
