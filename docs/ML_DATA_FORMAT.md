@@ -1,6 +1,6 @@
 # Progress data for machine learning: the common format
 
-**Status:** design note, brainstorm stage. Nothing here is built yet.
+**Status:** design note. Built so far: the database changes in §9, the sign-off queue (labels), and dataset A with the silent baseline predictor (§13). Datasets B and C and any trained model are not built yet.
 **Goal:** record every flight so that it can train models for MAVIS later, across trainees, aircraft, simulators and schools, without losing what makes each one different.
 
 ## 1. What the data is for
@@ -175,32 +175,87 @@ The Progress tab is built from this dataset, so the page and the models read the
 | `flight_evaluations.signed_off_by_id`, `rule_results.reviewed_by_id` | Labels point at the instructor's account, not only a name that can change | **Done** |
 | Unique active rule-set index on `(school_id, aircraft_profile)` instead of `(aircraft_profile)`, plus MAVIS `sop/store.py` | Two schools can't have different handbooks for the same aircraft | When a 2nd school joins |
 | Schools kept apart in `access.visible_sql` | Instructors see every flight with no pilot account | Before a 2nd school joins |
-| `skill_codes text[]` on `flight_events` (from the lesson YAML) | Common skill list | To do |
-| `trainee_baselines (trainee, signal, median, mad, n_flights, updated_at)` | Person-relative workload | To do |
-| `callout_ratings (coaching_event_id, rating, note, rated_by, rated_at)` | Coaching labels | To do |
-| `coaching_events`: `variant`, `predictive`, `predicted_risk`, `arm` | Fair comparisons between callout options | To do |
-| `shadow_predictions (session_id, t, rule_id, model_version, p5, p10, p20)` | The predictor running silently before it speaks; the Progress tab shows how well it did | To do |
-| `ml_exports (id, format_version, filters, created_by, created_at, row_counts)` | Which data trained which model | To do |
+| `skill_codes text[]` on `flight_events` (from the lesson YAML) | Common skill list | **Done** (`db/schema_ml.sql`, `backend/app/skills.py`; lessons tagged with ACS 6C tasks) |
+| `trainee_baselines (user_id, signal, median, spread, n_flights, sessions, updated_at)` | Person-relative workload | **Done** |
+| `callout_ratings (coaching_event_id, rating, note, rated_by, rated_at)` | Coaching labels | **Done** (`db/schema_signoff.sql`, sign-off checklist) |
+| `coaching_events`: `variant`, `predictive`, `predicted_risk`, `arm` | Fair comparisons between callout options | **Done** (columns; nothing writes them until MAVIS has options to choose from) |
+| `shadow_predictions (session_id, model_version, t, rule_id, rule_title, metric, p5, p10, p20, time_to_limit_s, warned)` + `shadow_runs` (one row per flight and predictor: track record, eye-signal medians) | The predictor running silently before it speaks; the Progress tab shows how well it did | **Done** (only seconds with some risk are stored) |
+| `ml_exports (id, dataset, format_version, filters, row_counts, sessions, created_by_id, created_at)` | Which data trained which model | **Done** |
 
 ## 10. How the Progress tab fits in
 
 - **Sign-off queue (instructors):** the day's flights, each with suggested rule verdicts, flagged moments and flagged callouts. Confirm or override with one click; rate callouts. This is where most labels come from.
-- **Prediction track record (instructors):** from `shadow_predictions`: on each flight's timeline, predicted risk against actual breaches; how many seconds early MAVIS would have warned; share of warnings that were right.
+- **Prediction track record (instructors):** **built** as the "Early warning: silent test" card (§13): how many breaches it would have warned of, how early, share of warnings that were right, false alarms per hour, by value and by rule. Not yet: the predicted risk on each flight's Review timeline.
 - **Skill map (trainees and instructors):** from dataset B, mastery per ACS skill, with the evidence behind it.
-- **Export (admins):** Parquet files split by `school_id / aircraft_profile / format_version`, with a data card (JSON) listing the filters, versions and row counts.
+- **Export (admins):** **built** as "Download training data" on that card: dataset A as gzipped CSV with a data card (JSON) listing the filters, versions, columns and row counts (Parquet needs a library IRIS doesn't have yet; the columns are the same).
 
 ## 11. Order of work
 
-1. `features/` package, used by IRIS offline first. Datasets A–C built after each flight and cached like `session_progress_stats`.
-2. Schema changes in §9 that are cheap now. Done: schools, `anon_id`, flight provenance, sign-off by account id. Next: `skill_codes`, `callout_ratings`.
-3. Sign-off queue on the Progress tab (starts collecting labels).
-4. Baseline predictor ("time to limit") and LightGBM in shadow mode; the track record on the Progress tab.
-5. Run the same `features/` code inside MAVIS's live loop; early warnings switched on per trainee level, with randomised arms to measure the effect.
+1. Shared feature package: **done for dataset A** (`ml/flightfeatures`, §13), used by IRIS after the flight and by MAVIS live. Datasets B and C: to do.
+2. Schema changes in §9: **done**, except keeping schools apart (needs a second school).
+3. Sign-off queue (starts collecting labels): **done** (`docs/SIGNOFF_QUEUE.md`).
+4. Baseline predictor ("time to limit") in shadow mode with its track record on the Progress tab: **done** (§13). Next: a trained model (gradient-boosted trees) in shadow mode beside it, once there are a couple of months of flights, kept only if it beats the baseline on trainees it never saw.
+5. Run the same code inside MAVIS's live loop: **running silently** (§13). Next: early warnings switched on per trainee level, with randomised arms to measure the effect.
 
 ## 12. Open questions
 
 - Which reference scales `s_m` per metric, and do instructors agree with them?
 - Prediction horizons: are 5 / 10 / 20 s the right ones for a C172 lesson?
 - How to treat breaches MAVIS prevented: soft positive, separate label, or left out?
-- Where `features/` lives so both MAVIS and IRIS import it (a shared package in the repo, or a copy kept in step by a test).
+- ~~Where `features/` lives~~: settled, `ml/flightfeatures` at the repo root, imported by both (§13).
 - Retention: how long raw eye and flight data are kept, and what's deleted when a trainee leaves.
+
+## 13. As built: dataset A and the silent early-warning test
+
+**The shared code** is `ml/flightfeatures` at the repo root (pure Python, standard library only). IRIS (`backend/app/ml_shadow.py`) and MAVIS (`runtime/sop_live.py`) both import it, so a row means the same thing after the flight and live. Every feature at time t uses data up to t only. `FORMAT_VERSION = "1"`; bump it whenever a feature's definition changes. Self-test, from `ml/`: `python -m flightfeatures.selftest`. It checks that the rule geometry matches MAVIS's `sop/evaluate.py` sample by sample at all three strictness levels, that cutting a flight short gives the same rows up to the cut, and that the planted breaches are warned of with no false alarms.
+
+**Dataset A, version 1.** One row per second per band / limit rule that applies, with:
+- rule-relative columns (§4.1)
+- flight columns: trends and steadiness in reference scales, controls, control activity, reversals
+- gaze columns by instrument role (§4.3)
+- workload: fixation and blink rate over the last 20 s, plus `wl_z_trainee` against the trainee's own baseline from earlier flights
+- coaching columns (§4.5)
+- the labels (§4.6)
+- the context fields (§3)
+
+Not in version 1:
+- `ias_over_vref`
+- `wl_z_flight`: workload.py's windows look ahead, so it isn't causal
+- `pupil_z_trainee`
+- `skill_mastery`: needs dataset B
+- `step_progress`
+- `prevented_by_callout`: `since_callout_metric_s` is there to study it
+- `breach_in_10s_standard`: the row carries `strictness` instead
+
+Rows during MAVIS's demo flying are kept, with `demo = true`.
+
+**The baseline predictor** (`TimeToLimit`, `ttl-1`) isn't machine learning. It takes the value's rate over the last 2 s and works out the time until it reaches the edge it's heading for. That becomes a risk for 5 / 10 / 20 s. A would-be warning is the 10 s risk at 0.5 or more for 2 s in a row (the edge 10 s away or closer):
+- not while the rule is already broken
+- not while a band rule is settling after a phase change
+- not during MAVIS's demo flying
+- then quiet for that rule until it has been clear for 10 s
+
+**After each flight (IRIS).** The Progress card runs any flight that has no run yet, or whose rule check, instructor verdicts or data changed since. It goes oldest first, up to 25 per visit. A run:
+- replays the flight
+- stores the seconds with some risk (`shadow_predictions`)
+- stores the track record (`shadow_runs.record`), counted against the breaches in the flight's latest rule check:
+  - a breach counts as **warned of** if a warning came in the 20 s before it started
+  - a warning is **right** if a breach of that rule started within 20 s after it
+- updates the trainee's eye-signal baseline (`trainee_baselines`) from their last 10 flights with eye data
+
+A flight without a rule check isn't run; the card says how many.
+
+**During the flight (MAVIS).** The same `FeatureStream` and predictor run on every tick next to the live rule checks. They say nothing, show nothing and store nothing: MAVIS only logs how many times it would have warned. Any error switches it off for the rest of the flight without touching the rule checks or the callouts. Gaze isn't fed to it live yet: MAVIS doesn't receive the eye samples, IRIS does.
+
+**On the Progress page** (Instructor dashboard, under Sign-off), the "Early warning: silent test" card shows:
+- tiles: breaches seen coming, how early (median), warnings that were right, false alarms per hour a rule applied, training rows
+- a bar list by value (airspeed, bank, …)
+- a table by rule
+
+Instructors see their trainees' flights; admins see everyone's. Admins also get **Download training data**: dataset A for the period as gzipped CSV, with a data card. It is recorded in `ml_exports`. Each flight's workload baseline uses only earlier flights, and trainees appear only as `anon_id`. When training, leave out `in_breach_label` and `demo` rows, and split train and test by trainee.
+
+**Skill codes.** Each lesson YAML has `skill_codes: {step or phase: [ACS task]}` (FAA-S-ACS-6C, e.g. `PA.V.A` steep turns, `PA.III.B` pattern legs). IRIS copies them onto `flight_events.skill_codes` when MAVIS's events are saved, and for older flights when they're replayed. These lessons have no ACS task, so their steps get an empty list:
+- Straight & Level
+- Effects of Controls
+- Flight Familiarization
+- Steep Turns' medium (30°) turns

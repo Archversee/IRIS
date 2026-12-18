@@ -9,13 +9,13 @@ import { Link } from "react-router-dom";
 import { api } from "../api/client.js";
 import { C } from "../palette.js";
 
-const PERIODS = [[7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "All time"]];
+export const PERIODS = [[7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "All time"]];
 const RATING = [["useful", "Useful"], ["too_late", "Too late"], ["too_early", "Too early"], ["wrong", "Wrong"],
   ["too_much", "Too much"], ["unsure", "Couldn't tell"]];
 const REASON = [["sim_glitch", "Sim glitch"], ["asked_for_it", "I asked for it"], ["limit_too_tight", "Limit too tight"], ["other", "Other"]];
 const pct = (v) => (v == null ? "–" : `${Math.round(v * 100)}%`);
 
-function Tile({ label, value, sub, to }) {
+export function Tile({ label, value, sub, to }) {
   const body = (
     <>
       <div className="ss-tile__label">{label}</div>
@@ -27,7 +27,7 @@ function Tile({ label, value, sub, to }) {
 }
 
 // one bar per row: length = value / max, the number written after it
-function Bars({ rows, max, unit = "", title }) {
+export function Bars({ rows, max, unit = "", title }) {
   const top = Math.max(max ?? Math.max(0, ...rows.map((r) => r.value)), 1e-9);
   return (
     <ul className="ss-bars">

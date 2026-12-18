@@ -158,3 +158,13 @@ step_notes:
       Last one, nose low again. Power off, level the wings, then gently pull up.
     pilot: >-
       Nose low, left bank. Power off, wings level, pitch up.
+
+# ACS skill codes (FAA-S-ACS-6C, Private Pilot Airplane: Area.Task) for each step / phase of
+# this lesson -- the common skill list that lets progress be compared across schools and
+# aircraft (docs/ML_DATA_FORMAT.md). IRIS copies them onto the flight's events
+# (flight_events.skill_codes). MAVIS doesn't use them. A step not listed has no ACS task.
+skill_codes:
+  UPSET_HIGH_LEFT: [PA.VIII.E]
+  UPSET_LOW_RIGHT: [PA.VIII.E]
+  UPSET_HIGH_RIGHT: [PA.VIII.E]
+  UPSET_LOW_LEFT: [PA.VIII.E]

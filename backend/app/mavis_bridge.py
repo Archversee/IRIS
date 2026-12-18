@@ -23,7 +23,7 @@ from uuid import UUID
 import asyncpg
 import websockets
 
-from . import db, deleted_sessions, voice
+from . import db, deleted_sessions, skills, voice
 from .config import settings
 from .routers import adapter, leaderboard
 from .routers.stream import ingest_external_sample
@@ -410,6 +410,10 @@ class MavisBridge:
             await conn.executemany(
                 f"insert into flight_events ({cols}) values ({params}) "
                 f"on conflict (session_id, seq) do update set {sets}", rows)
+            try:            # the ACS skill each step trains, from the lesson file (app/skills.py)
+                await skills.fill(conn, session_id)
+            except Exception as e:      # schema_ml.sql not applied yet: never block saving the events
+                log.debug("skill codes not filled: %s", e)
 
     async def _write_session_flights(self, session_id: UUID, rows: list[tuple]) -> None:
         """Upsert the session's flights (one per Start / Fly again), keyed by flight number."""

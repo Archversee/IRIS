@@ -222,6 +222,15 @@ export const api = {
   focusSuggest: (sessionId) => req(`/focus-goals/suggest${query({ session_id: sessionId })}`),
   // how the sign-offs are going (Progress → Instructor dashboard): days 7 / 30 / 90 / 0 = all time
   signoffStats: (days) => req(`/signoff/stats${query({ days })}`),
+  // the silent early-warning test (backend/app/routers/ml.py): how the trend predictor would have done
+  earlyWarning: (days) => req(`/ml/early-warning${query({ days })}`),
+  // admins: training data (dataset A) as a zip -> {blob, filename}
+  mlExport: async (days) => {
+    const res = await fetch(BASE + `/ml/export${query({ days })}`, withAuth());
+    if (!res.ok) throw await httpError(res);
+    const cd = res.headers.get("content-disposition") || "";
+    return { blob: await res.blob(), filename: /filename="([^"]+)"/.exec(cd)?.[1] || "iris_dataset_a.zip" };
+  },
   addSignoffViews: (id, body) => req(`/signoff/sessions/${id}/views`, json("POST", body)),
   answerItem: (itemId, body) => req(`/signoff/items/${itemId}/answer`, json("POST", body)),
   getRuleStrictness: (userId) => req(`/users/${userId}/rule-strictness`),
