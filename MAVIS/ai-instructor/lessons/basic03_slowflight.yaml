@@ -194,3 +194,16 @@ step_notes:
       so we can climb away.
     pilot: >-
       Approach stall, full flaps, power off. Recover: nose down, full power, flaps {recover_flaps}, level off.
+
+# ACS skill codes (FAA-S-ACS-6C, Private Pilot Airplane: Area.Task) for each step / phase of
+# this lesson -- the common skill list that lets progress be compared across schools and
+# aircraft (docs/ML_DATA_FORMAT.md). IRIS copies them onto the flight's events
+# (flight_events.skill_codes). MAVIS doesn't use them. A step not listed has no ACS task.
+skill_codes:
+  SLOW_FLIGHT: [PA.VII.A]
+  SLOW_TURN_LEFT: [PA.VII.A]
+  SLOW_TURN_RIGHT: [PA.VII.A]
+  SLOW_FLIGHT_FLAPS: [PA.VII.A]
+  STALL: [PA.VII.B]
+  STALL_FLAPS: [PA.VII.B]
+  STALL_POWER_ON: [PA.VII.C]

@@ -11,6 +11,9 @@ import { api } from "../api/client.js";
 import { useAuth } from "../auth/AuthContext.jsx";
 import "./progress.css";
 import { AXIS, C, TOOLTIP } from "../palette.js";
+import { FocusCard } from "../components/session/Focus.jsx";
+import SignoffStats from "../components/SignoffStats.jsx";
+import EarlyWarning from "../components/EarlyWarning.jsx";
 
 const INSIGHT_TITLE = {
   improving: "Improving", persistent: "Keeps happening", regression: "Slipped back", forgetting: "Between lessons",
@@ -80,8 +83,9 @@ export default function Progress() {
             )
         )}
       </div>
+      {tab === "pilot" && name && <FocusCard name={name} canEdit={isInstructor} />}
       {tab === "pilot" && name && <PilotView name={name} />}
-      {tab === "group" && isInstructor && <GroupView />}
+      {tab === "group" && isInstructor && <GroupView isAdmin={user.role === "admin"} />}
     </>
   );
 }
@@ -471,13 +475,15 @@ function HandlingSection({ flights, table }) {
 }
 
 // ------------------------------------------------------------------ instructor dashboard
-function GroupView() {
+function GroupView({ isAdmin }) {
   const [d, err, reload] = usePending(() => api.progressCohort(), []);
   if (err) return <div className="card"><p className="err">{err}</p></div>;
   if (!d) return <div className="card"><p className="muted">Loading…</p></div>;
   const maxCause = Math.max(1, ...d.causes.map((c) => c.count));
   return (
     <>
+      <SignoffStats />
+      <EarlyWarning isAdmin={isAdmin} />
       <Section title="Pilots side by side" tour="pg-group"
         sub={`Each trainee's last ${d.last} checked flights: ${d.pilots.length} trainee${d.pilots.length === 1 ? "" : "s"}, ${d.flights} flight${d.flights === 1 ? "" : "s"}.`}>
         <Pending n={d.pending} />

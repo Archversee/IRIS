@@ -1279,3 +1279,131 @@
 .db-prev { margin-top: 8px; font-size: var(--fs-md); }
 .db-raw { margin-top: 8px; font-size: var(--fs-sm); }
 .db-raw pre { max-height: 260px; overflow: auto; background: var(--rev-bg); padding: 8px; border-radius: 6px; white-space: pre-wrap; }
+
+/* Review in queue mode: the queue bar inside the title bar (Review.jsx) */
+.rev-queue { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; font-size: var(--fs-sm); }
+.rev-queue a, .rev-queue button { font-size: var(--fs-sm); }
+.rev-queue__back { color: var(--accent); text-decoration: none; font-weight: 600; }
+.rev-queue__pos { color: var(--muted); white-space: nowrap; }
+.rev-queue__nav { padding: 2px 8px; }
+
+/* ---- Sign-off checklist (components/session/Checklist.jsx), queue mode only ---- */
+/* its own pane, the third in the docked column, under the SOP rule checks */
+.rev-dock.rev-dock--queue { grid-template-rows: minmax(0, 0.8fr) minmax(0, 1.1fr) minmax(0, 1.1fr); }
+@media (orientation: landscape) and (min-width: 900px) {
+  .rev-dock.rev-dock--popout.rev-dock--queue {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr); grid-template-rows: minmax(0, 1fr);
+  }
+}
+@media (max-height: 560px) { .rev-dock.rev-dock--popout.rev-dock--queue { grid-template-rows: none; } }
+.cl-count { font-size: var(--fs-sm); color: var(--rev-amber); font-weight: 600; }
+.cl-count.is-done { color: var(--rev-green); }
+.cl-keys { font-size: var(--fs-xs); margin-bottom: 8px; }
+.cl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cl-item { border: 1px solid var(--rev-line); border-left-width: 3px; border-radius: 8px; background: var(--rev-panel-2); }
+.cl-item.is-cur { border-color: var(--rev-cyan); box-shadow: 0 0 0 1px var(--rev-cyan); }
+.cl-item.is-answered:not(.is-cur) { opacity: .72; }
+.cl-item.is-breach { border-left-color: #ff5c5c; }
+.cl-item.is-callout { border-left-color: var(--rev-violet); }
+.cl-item.is-rule_assess { border-left-color: var(--rev-amber); }
+.cl-item.is-debrief { border-left-color: var(--rev-teal); }
+.cl-item.is-data { border-left-color: var(--rev-muted); }
+.cl-item__head {
+  width: 100%; display: flex; align-items: baseline; gap: 8px; padding: 7px 10px; text-align: left;
+  background: none; border: 0; color: var(--rev-text); font: inherit; cursor: pointer;
+}
+.cl-kind { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--rev-muted); white-space: nowrap; }
+.cl-kind.is-breach { color: #ff5c5c; }
+.cl-kind.is-breach.is-near { color: var(--rev-amber); }
+.cl-kind.is-callout { color: var(--rev-violet); }
+.cl-kind.is-rule_assess { color: var(--rev-amber); }
+.cl-kind.is-debrief { color: var(--rev-teal); }
+.cl-time { font-variant-numeric: tabular-nums; color: var(--rev-muted); font-size: var(--fs-sm); }
+.cl-item__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cl-item.is-cur .cl-item__title { white-space: normal; }
+.cl-item:not(.is-cur) .cl-item__title { white-space: nowrap; }
+.cl-answer { font-size: var(--fs-xs); font-weight: 700; color: var(--rev-green); white-space: nowrap; }
+.cl-item__body { padding: 0 10px 10px; display: flex; flex-direction: column; gap: 8px; }
+.cl-detail { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); }
+.cl-near { color: var(--rev-amber); }
+.cl-tools { display: flex; gap: 14px; flex-wrap: wrap; }
+.cl-reasons { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: var(--fs-sm); }
+.cl-chip {
+  font: inherit; font-size: var(--fs-xs); padding: 2px 8px; border-radius: 999px; cursor: pointer;
+  background: var(--rev-panel); border: 1px solid var(--rev-line); color: var(--rev-text);
+}
+.cl-chip.is-on { border-color: var(--rev-amber); color: var(--rev-amber); }
+.cl-answers { display: flex; flex-wrap: wrap; gap: 6px; }
+.cl-ans {
+  font: inherit; font-size: var(--fs-sm); display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  padding: 4px 10px; border-radius: 6px; background: var(--rev-panel); border: 1px solid var(--border-strong, var(--rev-line));
+  color: var(--rev-text);
+}
+.cl-ans:hover:not(:disabled) { border-color: var(--rev-cyan); }
+.cl-ans.is-on { background: var(--rev-cyan); border-color: var(--rev-cyan); color: #04121c; font-weight: 600; }
+.cl-ans.is-unsure { color: var(--rev-muted); }
+.cl-ans.is-on.is-unsure { color: #04121c; }
+.cl-ans kbd {
+  font: inherit; font-size: var(--fs-xs); min-width: 16px; text-align: center; padding: 0 3px; border-radius: 3px;
+  border: 1px solid currentColor; opacity: .7;
+}
+/* long one-line item titles mustn't widen the docked column */
+#rev-dock-checklist, .cl, .cl-list, .cl-item { min-width: 0; }
+
+/* ---- MAVIS's voice: captions over the OTW view (useMavisVoice.js, ScreensPanel.jsx) ---- */
+.voice-caption {
+  position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); z-index: 3;
+  max-width: 88%; padding: 5px 12px; border-radius: 6px; pointer-events: none;
+  background: rgba(4, 12, 18, 0.82); color: #f2f6f8; font-size: var(--fs-md); line-height: 1.35; text-align: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.voice-caption__who { font-size: var(--fs-xs); font-weight: 700; letter-spacing: .06em; color: var(--rev-cyan); margin-right: 4px; }
+.voice-caption.is-cut { color: #c9d1d6; }
+.voice-caption__cut { color: #ffb347; font-weight: 600; white-space: nowrap; }
+.rc-chip.is-off { color: var(--rev-muted); }
+.cl-play { display: inline-flex; align-items: baseline; gap: 8px; color: var(--rev-cyan); }
+
+/* ---- Guided replay + whole-flight strip (ReplayStrip.jsx), under the timeline chart, queue mode only ---- */
+.tl-strip { margin-top: 4px; }
+.rs-bar {
+  position: relative; height: 16px; border-radius: 4px; cursor: pointer; overflow: hidden;
+  background: var(--rev-panel-2); border: 1px solid var(--rev-line);
+}
+.rs-seen { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--rev-cyan) 22%, transparent); }
+.rs-breach { position: absolute; top: 9px; height: 5px; background: #ff5c5c; opacity: .75; border-radius: 1px; }
+.rs-item {
+  position: absolute; top: 2px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%;
+  background: var(--c); border: 1px solid var(--c);
+}
+.rs-item.is-answered { background: transparent; opacity: .7; }
+.rs-controls { display: flex; align-items: center; gap: 8px; margin-top: 5px; flex-wrap: wrap; font-size: var(--fs-sm); }
+.rs-go { font-weight: 600; }
+.rs-go.is-on { border-color: var(--rev-cyan); color: var(--rev-cyan); }
+.rs-status { color: var(--rev-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch; }
+.rs-status.is-waiting { color: var(--rev-amber); font-weight: 600; }
+.rs-legend { margin-left: auto; color: var(--rev-muted); font-size: var(--fs-xs); display: inline-flex; align-items: center; gap: 4px; }
+.rs-key { display: inline-block; width: 9px; height: 9px; margin-left: 6px; }
+.rs-key--item { border-radius: 50%; background: #ff5c5c; }
+.rs-key--breach { height: 4px; background: #ff5c5c; opacity: .75; }
+.rs-key--seen { background: color-mix(in srgb, var(--rev-cyan) 40%, transparent); }
+.rs-share { color: var(--rev-cyan); font-weight: 600; white-space: nowrap; }
+.rc-seen { margin: 6px 0 2px; }
+/* "Stop at items": a switch */
+.rs-switch {
+  display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px 3px 4px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: var(--fs-sm); font-weight: 600; color: var(--rev-muted);
+  background: var(--rev-panel-2); border: 1px solid var(--rev-line); transition: color .15s, border-color .15s;
+}
+.rs-switch:hover { border-color: var(--border-strong, var(--rev-line)); }
+.rs-switch.is-on { color: var(--rev-text); border-color: color-mix(in srgb, var(--rev-cyan) 55%, transparent); }
+.rs-switch__track {
+  position: relative; width: 28px; height: 16px; border-radius: 999px; flex: none;
+  background: color-mix(in srgb, var(--rev-muted) 35%, transparent); transition: background .15s;
+}
+.rs-switch.is-on .rs-switch__track { background: var(--rev-cyan); }
+.rs-switch__knob {
+  position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); transition: transform .15s;
+}
+.rs-switch.is-on .rs-switch__knob { transform: translateX(12px); }
+.cl-item.is-focus { border-left-color: var(--accent); }

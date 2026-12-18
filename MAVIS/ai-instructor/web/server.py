@@ -19,6 +19,11 @@ class ChatMsg(BaseModel):
     text: str
 
 
+class VoiceHeard(BaseModel):
+    seq: int
+    device: str = ""           # which page: "pc-3f2a", "tablet-91c0" (useInstructorVoice.js)
+
+
 class SessionCfg(BaseModel):
     mode: str = "visitor"      # visitor | trainee | pilot | exam (legacy: casual|serious)
     jargon: str = "layman"     # layman | pilot
@@ -136,6 +141,15 @@ def build_app(state: dict, actions: dict, media_dir: str, tts_dir: str = "",
                 await sock.close()
             except Exception:
                 pass
+
+    @app.post("/voice/heard")
+    async def voice_heard(msg: VoiceHeard):
+        """A page playing MAVIS's voice (tablet, sim PC) started clip `seq`: the voice log
+        keeps when each device heard it (runtime/speech.py), for IRIS's Review."""
+        fn = actions.get("voice_heard")
+        if fn:
+            fn(int(msg.seq), msg.device)
+        return {"ok": True}
 
     @app.post("/chat")
     async def chat(msg: ChatMsg):

@@ -47,6 +47,8 @@ export const mavisApi = {
   // the up-front demonstration of an airborne lesson (MAVIS flying it first)
   skipDemo: () => postJson("/demo/skip_demo"),
   chat: (text) => postJson("/chat", { text }),
+  // this page started playing MAVIS's voice clip `seq` (voice log -> IRIS Review; runtime/speech.py)
+  voiceHeard: (seq, device) => postJson("/voice/heard", { seq, device }),
   // Scorecard: the finished flight compared with an expert reference
   // -> {ok, name, similarity, scores, notes, demo} or {ok: false, error}
   compareReference: (reference) => postJson("/score/compare", { reference }),

@@ -7,12 +7,26 @@ The tick loop calls rt._check_rules_live(tel) once per tick."""
 from __future__ import annotations
 import asyncio
 import logging
+import sys
 import time
 import uuid
+from pathlib import Path
 
 from core.events import CoachEvent
 
 log = logging.getLogger("main")     # same logger name as before the move: log lines unchanged
+
+
+def _flightfeatures():
+    """The shared ML feature code (repo's ml/flightfeatures, also used by IRIS after the flight),
+    or None when MAVIS runs without the rest of the repo beside it."""
+    root = Path(__file__).resolve().parents[3] / "ml"
+    if not (root / "flightfeatures" / "__init__.py").is_file():
+        return None
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    import flightfeatures
+    return flightfeatures
 
 
 def build_sop_live(rt):
@@ -69,7 +83,8 @@ def build_sop_live(rt):
     RULE_GAP_S = 15.0
     # eye samples reach IRIS's database in batches: wait this long after the flight before reading them
     EYE_FLUSH_WAIT_S = 3.0
-    live_rules: dict = {"ev": None, "ctx": None, "spoken": {}, "phases": [], "waiting": {}, "last_any": 0.0}
+    live_rules: dict = {"ev": None, "ctx": None, "spoken": {}, "phases": [], "waiting": {}, "last_any": 0.0,
+                        "shadow": None}
     rt.state["sop_live"] = None
     try:
         from sop.evaluate import RuleEvaluator, sample_from_telemetry, summarize
@@ -108,8 +123,34 @@ def build_sop_live(rt):
         return (f"The active rule sets have no enabled rules for {lt} lessons "
                 f"({sop.get('n_unresolved') or 0} left out for a missing aircraft speed).")
 
+    def _start_shadow(rules: list, strictness: str):
+        """The early-warning predictor, SILENT: it runs on the same feature code IRIS replays after
+        the flight (ml/flightfeatures) and only counts what it would have said -- nothing is spoken,
+        shown or stored here. IRIS's Progress page reports how it did (docs/ML_DATA_FORMAT.md)."""
+        try:
+            ff = _flightfeatures()
+            if ff is None:
+                return None
+            return {"ff": ff, "fs": ff.FeatureStream(rules, strictness=strictness), "model": ff.TimeToLimit(),
+                    "wt": ff.WarningTracker(), "info": {"model": ff.TimeToLimit.version, "would_warn": 0}}
+        except Exception as e:          # never let it stop the real rule checks
+            log.warning("silent early-warning predictor not started: %s", e)
+            return None
+
+    def _shadow_step(tel, phase) -> None:
+        sh = live_rules.get("shadow")
+        if sh is None:
+            return
+        try:
+            for row in sh["fs"].step(sh["ff"].sample_from_telemetry(tel.as_dict(), phase)):
+                if sh["wt"].feed(row, sh["model"].predict(row)):
+                    sh["info"]["would_warn"] += 1
+        except Exception as e:          # a bug in it must not touch the flight: switch it off
+            log.warning("silent early-warning predictor stopped: %s", e)
+            live_rules["shadow"] = None
+
     async def _start_rule_checks():
-        live_rules.update(ev=None, ctx=None, spoken={}, phases=[], waiting={}, last_any=0.0)
+        live_rules.update(ev=None, ctx=None, spoken={}, phases=[], waiting={}, last_any=0.0, shadow=None)
         rt.state["sop_live"] = None
         if rule_results is None:
             rt.state["sop_live"] = _rules_off("Rule checks are disabled in MAVIS (needs asyncpg; see the startup log).")
@@ -142,6 +183,7 @@ def build_sop_live(rt):
             "rule_set_ids": [x["rule_set_id"] for x in act.get("layers") or []], "rules": snapshot(rules),
             "aircraft_note": aircraft_note(rt.state.get("sop")), "strictness": strictness, "why": why}
         live_rules["ev"] = RuleEvaluator(rules, strictness)
+        live_rules["shadow"] = _start_shadow(rules, strictness)
         rt.state["sop_live"] = {"status": "checking", "strictness": strictness, "strictness_why": why,
                              "aircraft_note": live_rules["ctx"]["aircraft_note"],
                              "n_rules": len(rules), "lesson_plan": plan,
@@ -161,6 +203,7 @@ def build_sop_live(rt):
             ph.append((sample["t"], sample["phase"]))
         live_rules["last_t"] = sample["t"]
         found = ev.step(sample)
+        _shadow_step(tel, sample["phase"])
         sl["active"] = ev.active()
         pol = rt.session.get("policy") or {}
         now = time.time()
@@ -184,6 +227,8 @@ def build_sop_live(rt):
         f = waiting.pop(rid)
         live_rules["spoken"][rid] = live_rules["last_any"] = now
         rt.coach.submit(CoachEvent("SOP_RULE", severity="safety", data={**f, "phase": rt._flight_phase()}))
+        if live_rules.get("shadow") is not None:          # the predictor knows MAVIS spoke about it
+            live_rules["shadow"]["fs"].add_callout(sample["t"], "SOP_RULE", f.get("metric"))
 
     async def _finish_rule_checks() -> None:
         """End of a run: the live results go to the state (scorecard view) and,
@@ -191,6 +236,10 @@ def build_sop_live(rt):
         flight_data whenever asked)."""
         ev, ctx = live_rules["ev"], live_rules["ctx"]
         live_rules["ev"] = None
+        sh, live_rules["shadow"] = live_rules.get("shadow"), None
+        if sh is not None:
+            log.info("silent early-warning predictor (%s): would have warned %d time(s) -- not spoken",
+                     sh["info"]["model"], sh["info"]["would_warn"])
         if ev is None or ctx is None:
             return
         res = ev.results()

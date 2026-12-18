@@ -8,7 +8,7 @@ because it knows who is signed in and their role.
 
   GET   /sessions/{id}/rule-results            latest check (whoever may see the flight: app/access.py)
   PATCH /rule-results/{id}                     instructor: {instructor_verdict, instructor_note}
-  POST  /sessions/{id}/rule-results/sign-off   instructor: {signed_off, comment}
+  POST  /sessions/{id}/rule-results/sign-off   instructor: {signed_off, comment, via, review_seconds, focus}
   GET   /users/{id}/rule-strictness            the trainee's strictness preset
   PUT   /users/{id}/rule-strictness            admin, or the trainee's own instructor: {strictness | null}
 """
@@ -20,10 +20,13 @@ import re
 from pathlib import Path
 from uuid import UUID
 
+import asyncpg
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import access, db
+from .. import focus
+from .. import signoff as checklist
 from ..auth import current_user
 
 log = logging.getLogger(__name__)
@@ -56,6 +59,17 @@ def require_instructor(user: dict = Depends(current_user)) -> dict:
 
 def _who(user: dict) -> str:
     return user.get("full_name") or user.get("username") or "instructor"
+
+
+async def _record_account(conn, table: str, column: str, key, value) -> None:
+    """Extra facts about a verdict / sign-off, kept in columns added later: WHICH account
+    gave it (db/schema_schools.sql: the name in reviewed_by / signed_off_by changes when
+    the account is renamed, the id doesn't), and how it was signed off (db/schema_signoff.sql).
+    Best effort: skipped if the column isn't there yet."""
+    try:
+        await conn.execute(f"update {table} set {column}=$2 where id=$1", key, value)
+    except asyncpg.UndefinedColumnError:
+        log.warning("%s.%s missing -- run db/schema_schools.sql (IRIS applies it at startup)", table, column)
 
 
 EVAL_JSONB = ("rules", "summary")                       # flight_evaluations
@@ -124,6 +138,8 @@ async def set_verdict(result_id: int, body: VerdictIn, user: dict = Depends(requ
             update rule_results set instructor_verdict=$2, instructor_note=$3,
                    reviewed_by=$4, reviewed_at=now()
              where id=$1 returning *""", result_id, body.instructor_verdict, note, _who(user))
+        if row is not None:
+            await _record_account(conn, "rule_results", "reviewed_by_id", result_id, user.get("id"))
     if row is None:
         raise HTTPException(404, "No such rule result")
     d = _row(row, RESULT_JSONB)
@@ -134,6 +150,12 @@ async def set_verdict(result_id: int, body: VerdictIn, user: dict = Depends(requ
 class SignOffIn(BaseModel):
     signed_off: bool = True
     comment: str | None = Field(default=None, max_length=4000)
+    # where it was signed off (db/schema_signoff.sql): 'queue' = the Sign-off page, one flight
+    # after another; 'review' = the Sign off button on a flight opened from Sessions
+    via: str = "review"
+    review_seconds: float | None = Field(default=None, ge=0, le=86400)   # queue: opened -> signed off
+    # focus goals for the trainee's next flights (app/focus.py): [{text, rule_title?}]
+    focus: list[dict] = Field(default_factory=list, max_length=10)
 
 
 @router.post("/sessions/{session_id}/rule-results/sign-off")
@@ -144,15 +166,47 @@ async def sign_off(session_id: UUID, body: SignOffIn, user: dict = Depends(requi
                                  "order by created_at desc limit 1", session_id)
         if ev is None:
             raise HTTPException(404, "This session hasn't been checked against its rules yet")
+        if body.signed_off and body.via == "queue":
+            # from the Sign-off queue every checklist item needs an answer first (app/signoff.py)
+            try:
+                left = await checklist.unanswered(conn, session_id)
+            except asyncpg.UndefinedTableError:    # checklist tables not created yet: no checklist
+                left = 0
+            if left:
+                raise HTTPException(409, f"{left} checklist item{'s' if left != 1 else ''} still need"
+                                         f"{'' if left != 1 else 's'} an answer before this flight can be signed off")
         if body.signed_off:
             row = await conn.fetchrow("""
                 update flight_evaluations set signed_off_by=$2, signed_off_at=now(), instructor_comment=$3
                  where id=$1 returning signed_off_by, signed_off_at, instructor_comment""",
                 ev["id"], _who(user), (body.comment or "").strip() or None)
+            await _record_account(conn, "flight_evaluations", "signed_off_by_id", ev["id"], user.get("id"))
+            await _record_account(conn, "flight_evaluations", "signed_off_via", ev["id"],
+                                  body.via if body.via in ("review", "queue") else "review")
+            await _record_account(conn, "flight_evaluations", "review_seconds", ev["id"], body.review_seconds)
+            try:    # how much of the flight whoever signed it off had been shown (Sign-off queue step 3)
+                _, share = await checklist.seen_by(conn, session_id, user["id"])
+            except asyncpg.UndefinedTableError:
+                share = None
+            await _record_account(conn, "flight_evaluations", "seen_share", ev["id"], share)
+            try:    # focus goals: how this flight went for the earlier ones, and the new ones set now
+                async with conn.transaction():
+                    await focus.check_flight(conn, session_id)
+                    await focus.create(conn, session_id, user, body.focus)
+            except asyncpg.UndefinedTableError:
+                log.warning("focus goals: tables missing -- run db/schema_signoff.sql (IRIS applies it at startup)")
         else:
             row = await conn.fetchrow("""
                 update flight_evaluations set signed_off_by=null, signed_off_at=null
                  where id=$1 returning signed_off_by, signed_off_at, instructor_comment""", ev["id"])
+            await _record_account(conn, "flight_evaluations", "signed_off_by_id", ev["id"], None)
+            await _record_account(conn, "flight_evaluations", "signed_off_via", ev["id"], None)
+            await _record_account(conn, "flight_evaluations", "review_seconds", ev["id"], None)
+            await _record_account(conn, "flight_evaluations", "seen_share", ev["id"], None)
+            try:
+                await focus.uncheck_flight(conn, session_id)
+            except asyncpg.UndefinedTableError:
+                pass
     return _row(row)
 
 

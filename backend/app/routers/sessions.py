@@ -1,10 +1,12 @@
 """Session CRUD."""
 import logging
+
+import asyncpg
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .. import access, db, deleted_sessions, mavis_bridge, videos
+from .. import access, db, deleted_sessions, focus, mavis_bridge, ml_shadow, videos, voice
 from ..auth import current_user, optional_user
 from ..catalog import lesson_title
 from ..schemas import Session, SessionCreate, SessionUpdate
@@ -192,6 +194,13 @@ async def delete_session(session_id: UUID, user: dict = Depends(current_user)):
     try:
         async with db.acquire() as conn:
             files = await videos.session_files(conn, session_id)
+            voice_folders = await voice.folders_of(conn, session_id)     # before its rows go with it
+            pilot_id = await conn.fetchval("select pilot_user_id from sessions where id = $1", session_id)
+            try:        # focus goals checked on this flight: their count is worked out again after,
+                goals_checked = await focus.checked_on(conn, session_id)
+                await focus.undo_flight(conn, session_id)   # and a reopen / achieved decided on it is undone
+            except asyncpg.UndefinedTableError:
+                goals_checked = []
             result = await conn.execute("delete from sessions where id = $1", session_id)
     except BaseException:
         deleted_sessions.discard(session_id)     # still there: keep saving its data
@@ -200,3 +209,10 @@ async def delete_session(session_id: UUID, user: dict = Depends(current_user)):
         raise HTTPException(404, "Session not found")
     await deleted_sessions.remember(session_id)
     videos.delete_files(files)
+    voice.delete_folders(voice_folders)     # MAVIS's voice copied for Review (app/voice.py)
+    if goals_checked:                        # its checks went with it: count the goals again without them
+        async with db.acquire() as conn:
+            for gid in goals_checked:
+                await focus.recompute(conn, gid)
+    if pilot_id:                             # the trainee's eye-signal baseline, without this flight
+        await ml_shadow.refresh_baseline(pilot_id)

@@ -158,3 +158,13 @@ step_notes:
       Next you'd radio for help, say you're lost, do what they tell you, and throttle back to save fuel. I'll be the radio: Paya Lebar's at your {clock} o'clock, {dist_nm} miles. Fly heading {brg_lo} to {brg_hi} and point at it.
     pilot: >-
       Communicate, confess, comply, conserve. Radar vector: Paya Lebar {clock} o'clock, {dist_nm} miles, heading {brg_lo} to {brg_hi}. Point at the field.
+
+# ACS skill codes (FAA-S-ACS-6C, Private Pilot Airplane: Area.Task) for each step / phase of
+# this lesson -- the common skill list that lets progress be compared across schools and
+# aircraft (docs/ML_DATA_FORMAT.md). IRIS copies them onto the flight's events
+# (flight_events.skill_codes). MAVIS doesn't use them. A step not listed has no ACS task.
+skill_codes:
+  DIVERT_TURN: [PA.VI.C]
+  DIVERT_TRACK: [PA.VI.C]
+  LOST_CLIMB: [PA.VI.D]
+  FIND_AIRFIELD: [PA.VI.D]

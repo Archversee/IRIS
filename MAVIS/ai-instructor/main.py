@@ -186,6 +186,9 @@ async def amain(cfg):
                    "lesson_id": rt.lesson_id,
                    "lesson_catalog": catalog,
                    "app_version": APP_VERSION,
+                   # which sim adapter is feeding telemetry (msfs | replay | mock): IRIS stores
+                   # it on the session so replayed / mock flights can be told apart from real ones
+                   "sim_adapter": cfg["sim"]["adapter"],
                    "lesson_list": flatten_lessons(catalog),
                    "reading_lessons": {lid: mod.as_state() for lid, mod in READING_LESSONS.items()},
                    "active_lesson": lesson_meta(catalog, rt.lesson_id) or {"id": rt.lesson_id, "title": rt.lesson.get("name", rt.lesson_id), "available": True},
@@ -254,6 +257,7 @@ async def amain(cfg):
                "compare_reference": rt.compare_reference, "save_reference": rt.save_reference,
                "set_reference": rt.set_reference,
                "reading_say": rt.reading_say,
+               "voice_heard": rt.voice_heard,
                "instructor_unlock": rt.instructor_unlock,
                "instructor_lock": rt.instructor_lock,
                "instructor_rename": rt.instructor_rename,
