@@ -1,6 +1,6 @@
 # Sign-off queue: design
 
-**Status:** steps 1–4 built (§10, §12–§14); step 5 is design. Follows `docs/ML_DATA_FORMAT.md` (§10) and the school / provenance columns in `db/schema_schools.sql`.
+**Status:** all 5 steps built (§10, §12–§15). Follows `docs/ML_DATA_FORMAT.md` (§10) and the school / provenance columns in `db/schema_schools.sql`.
 
 **Decisions so far** (from the instructor's side):
 
@@ -284,7 +284,7 @@ New router `backend/app/routers/signoff.py`. Item picking goes in `backend/app/s
 | `POST /signoff/items/{id}/answer` | instructor, admin | `{action, value, reason, note, seconds_open}`. A rule answer also sets `rule_results.instructor_verdict` (the same as the SOP panel); a callout answer also writes `callout_ratings`; a debrief answer uses the existing rating |
 | `POST /signoff/sessions/{id}/views` | instructor, admin | Batched `[{t0, t1, speed}]` from the replay, every few seconds |
 | `POST /sessions/{id}/rule-results/sign-off` | instructor, admin | Existing; adds `via`, `review_seconds`, `focus: [{text, rule_title?}]`. With `via = 'queue'`, refused (409) while required items are unanswered. Also checks every open focus goal against this flight and updates its streak (any lesson where the rule applies) |
-| `GET /signoff/stats?days=30` | instructor, admin | Flights signed off, median minutes per flight, answers by kind, override rate (for the Progress card) |
+| `GET /signoff/stats?days=30` | instructor, admin | `days` 7 / 30 / 90 / 0 (all time). Waiting now, flights signed off, median minutes per flight, median seen, answers by kind, breach override rate (near miss vs warning, with reasons), callout ratings, focus goals; admins also get a row per instructor (§15) |
 | `GET /focus-goals?trainee=` | the trainee, their instructor, admin | Open and achieved goals with their checks (Progress and Review) |
 | `PATCH /focus-goals/{id}` | instructor, admin | `{status: 'achieved' \| 'closed' \| 'open'}`: close a goal by hand, or reopen it (also what the "came back" item's Reopen does) |
 
@@ -311,7 +311,7 @@ Every model-picked item keeps `picked_by = 'model'` and `model_version`, and the
 | 2 | Checklist: items, answers, required before sign-off, `review_items` / `review_actions` / `callout_ratings`, keyboard | L · **Done**: `backend/app/signoff.py` (+ `signoff_selftest.py`), checklist endpoints in `routers/signoff.py`, `frontend/src/components/session/Checklist.jsx` (§12) |
 | 3 | Guided replay: whole-flight strip, speed, pause at items, `review_views` / `seen_share` | M · **Done**: `useGuidedReplay.js`, `ReplayStrip.jsx`, `useSeenTracker.js`, view endpoints in `routers/signoff.py` (§13) |
 | 4 | Focus goals: set at sign-off; streak checked at each sign-off; "Your focus" card on Progress, focus line on Review, result in the checklist | M (IRIS only; MAVIS unchanged) · **Done**: `backend/app/focus.py` (+ `focus_selftest.py`), `routers/focus.py`, `components/session/Focus.jsx` (§14) |
-| 5 | Sign-off stats card on Progress | S |
+| 5 | Sign-off stats card on Progress | S · **Done**: `GET /signoff/stats` in `routers/signoff.py`, `frontend/src/components/SignoffStats.jsx` (§15) |
 
 Step 1 on its own makes the daily sign-off quicker to get through. Step 2 is where the labels come from. Steps 2 and 3 can be built in parallel.
 
@@ -360,3 +360,13 @@ What the code does, including the choices made while building it:
 - **Progress:** "Your focus" (instructors: "<name>'s focus") above the trainee's charts: open goals with progress ("met on 2 flights in a row · 1 more to go"), who set them and when, how many times reopened; the achieved ones with the date. Instructors can mark a goal achieved, close it, or reopen an achieved one. Not shown in MAVIS's lessons.
 - **Access:** a trainee sees only their own goals; an instructor their trainees'; an admin anyone's. Only the trainee's instructor (or an admin) changes a goal by hand.
 - **Self-test:** `python -m app.focus_selftest` (from `backend/`).
+
+## 15. As built: step 5 (sign-off stats)
+
+- **Where:** Progress → Instructor dashboard, a "Sign-off" card at the top (`components/SignoffStats.jsx`), with a 7 days / 30 days / 90 days / All time switch (30 days to start). An instructor sees their own sign-offs and checklist answers; an admin sees everyone's ("Sign-off: everyone") plus a table with a row per instructor. Trainees don't see it (the endpoint answers 403).
+- **Tiles:** *Waiting now* (flights in the queue now, whatever the period, and how old the oldest is; click to open the queue). *Signed off* (flights whose latest rule check was signed off in the period, by this instructor; how many came from the queue). *Per flight* (median `review_seconds` of queue sign-offs). *Seen* (median `seen_share`, over the sign-offs that have one, with how many). *Breaches overridden* (share of breach items answered "not a breach").
+- **Breaches marked "not a breach":** the override share for **near misses** vs **warnings**, and the reasons given (sim glitch / I asked for it / limit too tight / other). If near misses get overridden much more often, the 10 % margin is too tight.
+- **Callout ratings:** how many of each rating (useful, too late, too early, wrong, too much, couldn't tell). These are the labels for the coaching model (§6), so this shows whether enough are coming in and which way they lean.
+- **Focus goals** (the ones this instructor set; an admin: everyone's): *set* in the period, *achieved* in the period (whenever they were set), *open now*, and how many times the goals set in the period were *reopened*. Also: rules assessed by hand, AI debrief rated helpful / not helpful.
+- **Counting:** an answer counts once per checklist item (its latest), in the period its latest answer was given. A flight signed off, taken back and signed off again counts once.
+- **Charts:** stat tiles for the headline numbers; bar lists in one colour with the number written beside each bar (and a hover title). No legend, since nothing is told apart by colour.

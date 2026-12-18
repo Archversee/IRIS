@@ -11,6 +11,9 @@ an instructor's sign-off, in the order they're reviewed, one after another.
         the flight's checklist (made the first time; app/signoff.py), with the answers so far
   GET  /signoff/sessions/{id}/views    the parts of the flight this instructor has been shown, and the share seen
   POST /signoff/sessions/{id}/views    {views: [{t0, t1, speed}]}: stretches shown while playing (epoch s), in batches
+  GET  /signoff/stats?days=30         how the sign-offs are going (Progress): waiting, signed off, minutes and
+                                       share seen per flight, checklist answers, focus goals. An instructor's own;
+                                       an admin's for everyone, with a row per instructor
   POST /signoff/items/{id}/answer
         {value, reason?, note?, seconds_open?}: answer one item. A rule to assess also sets the
         rule's verdict (as the SOP panel's Met / Not met does); a breach marked "not a breach"
@@ -407,3 +410,100 @@ async def add_views(session_id: UUID, body: ViewsIn, user: dict = Depends(requir
     except asyncpg.UndefinedTableError as e:
         raise _missing_tables(e)
     return {"saved": len(rows), "seen_share": share}
+
+
+# ---------------------------------------------------------------- stats (step 5)
+STATS_DAYS = (7, 30, 90, 0)        # 0 = all time
+CALLOUT_RATINGS = ("useful", "too_late", "too_early", "wrong", "too_much", "unsure")
+
+
+def _median(xs):
+    xs = sorted(x for x in xs if x is not None)
+    if not xs:
+        return None
+    m = len(xs) // 2
+    return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
+
+
+@router.get("/stats")
+async def stats(days: int = 30, user: dict = Depends(require_instructor)):
+    """Sign-off stats for the Progress page (docs/SIGNOFF_QUEUE.md step 5). `days`: 7, 30, 90 or 0
+    (all time). An instructor sees their own sign-offs and answers; an admin everyone's, plus a row
+    per instructor. Signed off = the flight's latest rule check signed off in the period."""
+    if days not in STATS_DAYS:
+        raise HTTPException(400, f"days must be one of {', '.join(map(str, STATS_DAYS))}")
+    admin = user["role"] == "admin"
+    since = "$1"            # the start of the period (all time: 1970)
+    mine = "" if admin else " and {col} = $2"
+    since_at = (datetime.now(timezone.utc) - timedelta(days=days)) if days else datetime(1970, 1, 1, tzinfo=timezone.utc)
+    args = [since_at] + ([] if admin else [user["id"]])
+    flights = await _all_flights(user)
+    waiting = [f for f in flights if _waiting(f)]
+    oldest = min((f["at"] for f in waiting if f["at"]), default=None)
+    out = {"days": days, "scope": "everyone" if admin else "you",
+           "waiting": {"count": len(waiting),
+                       "oldest_days": round((datetime.now(timezone.utc) - datetime.fromisoformat(oldest)).total_seconds()
+                                            / 86400, 1) if oldest else None}}
+    try:
+        async with db.acquire() as conn:
+            ev = await conn.fetch(
+                "select distinct on (e.session_id) e.session_id, e.signed_off_at, e.signed_off_by_id, e.signed_off_by, "
+                "e.signed_off_via, e.review_seconds, e.seen_share from flight_evaluations e "
+                f"where e.signed_off_at is not null and e.signed_off_at >= {since}"
+                + mine.format(col="e.signed_off_by_id") + " order by e.session_id, e.created_at desc", *args)
+            acts = await conn.fetch(
+                "select distinct on (a.item_id) a.item_id, a.user_id, a.value, a.reason, i.kind, i.reason as why "
+                "from review_actions a join review_items i on i.id = a.item_id "
+                f"where a.at >= {since}" + mine.format(col="a.user_id") + " order by a.item_id, a.at desc, a.id desc", *args)
+            goals = await conn.fetch(
+                "select g.set_by_id, g.status, g.created_at >= " + since + " as set_now, "
+                "g.done_at is not null and g.done_at >= " + since + " and g.status = 'achieved' as achieved_now, "
+                "g.reopened from focus_goals g where true" + mine.format(col="g.set_by_id"), *args)
+            names = {r["id"]: (r["full_name"] or "").strip() or r["username"] for r in await conn.fetch(
+                "select id, full_name, username from users where role in ('instructor', 'admin')")}
+    except asyncpg.UndefinedTableError as e:
+        raise _missing_tables(e)
+
+    def summary(ev_rows, act_rows, goal_rows) -> dict:
+        queue = [r for r in ev_rows if r["signed_off_via"] == "queue"]
+        breach = [a for a in act_rows if a["kind"] == "breach"]
+        def judged(rows):
+            n = len(rows)
+            o = sum(1 for a in rows if a["value"] == "not_breach")
+            return {"judged": n, "overridden": o, "rate": round(o / n, 3) if n else None}
+        secs = _median([r["review_seconds"] for r in queue])
+        seen = [r["seen_share"] for r in ev_rows if r["seen_share"] is not None]
+        return {
+            "signed": {"count": len(ev_rows), "via_queue": len(queue),
+                       "median_minutes": round(secs / 60, 1) if secs is not None else None,
+                       "median_seen": _median(seen), "seen_n": len(seen)},
+            "answers": {
+                "total": len(act_rows),
+                "breach": judged(breach) | {"near_miss": judged([a for a in breach if a["why"] == "near_miss"]),
+                                            "warning": judged([a for a in breach if a["why"] == "warning"]),
+                                            "reasons": {k: sum(1 for a in breach if a["reason"] == k)
+                                                        for k in checklist.BREACH_REASONS}},
+                "callouts": {k: sum(1 for a in act_rows if a["kind"] == "callout" and a["value"] == k)
+                             for k in CALLOUT_RATINGS},
+                "rules_assessed": sum(1 for a in act_rows if a["kind"] == "rule_assess"),
+                "debrief": {k: sum(1 for a in act_rows if a["kind"] == "debrief" and a["value"] == k)
+                            for k in ("helpful", "not_helpful")}},
+            "focus": {"set": sum(1 for g in goal_rows if g["set_now"]),
+                      "achieved": sum(1 for g in goal_rows if g["achieved_now"]),
+                      "open": sum(1 for g in goal_rows if g["status"] == "open"),
+                      "reopened": sum(g["reopened"] or 0 for g in goal_rows if g["set_now"])},
+        }
+
+    out |= summary(ev, acts, goals)
+    if admin:
+        rows = []
+        for uid in {r["signed_off_by_id"] for r in ev} | {a["user_id"] for a in acts}:
+            if uid is None:
+                continue
+            s = summary([r for r in ev if r["signed_off_by_id"] == uid], [a for a in acts if a["user_id"] == uid],
+                        [g for g in goals if g["set_by_id"] == uid])
+            rows.append({"id": str(uid), "name": names.get(uid, "?"), "signed": s["signed"],
+                         "breach": {k: s["answers"]["breach"][k] for k in ("judged", "overridden", "rate")},
+                         "callouts_rated": sum(s["answers"]["callouts"].values()), "focus_set": s["focus"]["set"]})
+        out["instructors"] = sorted(rows, key=lambda r: -r["signed"]["count"])
+    return out

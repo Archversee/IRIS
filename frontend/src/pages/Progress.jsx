@@ -12,6 +12,7 @@ import { useAuth } from "../auth/AuthContext.jsx";
 import "./progress.css";
 import { AXIS, C, TOOLTIP } from "../palette.js";
 import { FocusCard } from "../components/session/Focus.jsx";
+import SignoffStats from "../components/SignoffStats.jsx";
 
 const INSIGHT_TITLE = {
   improving: "Improving", persistent: "Keeps happening", regression: "Slipped back", forgetting: "Between lessons",
@@ -480,6 +481,7 @@ function GroupView() {
   const maxCause = Math.max(1, ...d.causes.map((c) => c.count));
   return (
     <>
+      <SignoffStats />
       <Section title="Pilots side by side" tour="pg-group"
         sub={`Each trainee's last ${d.last} checked flights: ${d.pilots.length} trainee${d.pilots.length === 1 ? "" : "s"}, ${d.flights} flight${d.flights === 1 ? "" : "s"}.`}>
         <Pending n={d.pending} />
