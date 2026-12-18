@@ -195,8 +195,9 @@ async def delete_session(session_id: UUID, user: dict = Depends(current_user)):
         async with db.acquire() as conn:
             files = await videos.session_files(conn, session_id)
             voice_folders = await voice.folders_of(conn, session_id)     # before its rows go with it
-            try:        # focus goals checked on this flight: their count is worked out again after
+            try:        # focus goals checked on this flight: their count is worked out again after,
                 goals_checked = await focus.checked_on(conn, session_id)
+                await focus.undo_flight(conn, session_id)   # and a reopen / achieved decided on it is undone
             except asyncpg.UndefinedTableError:
                 goals_checked = []
             result = await conn.execute("delete from sessions where id = $1", session_id)

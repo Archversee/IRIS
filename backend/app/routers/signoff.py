@@ -38,6 +38,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import access, db, mavis_bridge
+from .. import focus as focus_lib
 from .. import signoff as checklist
 from ..catalog import lesson_title
 from .rule_results import _record_account, _who, require_instructor
@@ -336,22 +337,8 @@ async def _answer_focus(conn, it, value: str, user: dict) -> None:
         return
     outcome = {"still_working": "still_working", "achieved": "achieved", "reopen": "came_back_reopened",
                "leave_closed": "came_back_left_closed"}[value]
-    await conn.execute(
-        "insert into focus_goal_checks (goal_id, session_id, outcome) values ($1,$2,$3) "
-        "on conflict (goal_id, session_id) do update set outcome=excluded.outcome, at=now()",
-        gid, it["session_id"], outcome)
-    if value == "achieved":
-        await conn.execute("update focus_goals set status='achieved', done_at=now(), done_by_id=$2 where id=$1",
-                           gid, user.get("id"))
-    elif value == "still_working":
-        await conn.execute("update focus_goals set status='open', done_at=null, done_by_id=null "
-                           "where id=$1 and rule_title is null", gid)
-    elif value == "reopen":
-        # counts afresh from this flight (the one it came back on)
-        await conn.execute(
-            "update focus_goals set status='open', streak=0, done_at=null, done_by_id=null, reopened=reopened+1, "
-            "count_from_at=(select coalesce(started_at, created_at) from sessions where id=$2) where id=$1",
-            gid, it["session_id"])
+    # applied, and undone again by a different answer on this flight or by deleting it (app/focus.py)
+    await focus_lib.decide_on_flight(conn, gid, it["session_id"], outcome, user.get("id"))
 
 
 NOT_BREACH_NOTE = "Checklist: not a breach"

@@ -149,5 +149,8 @@ begin
         at           timestamptz not null default now(),
         primary key (goal_id, session_id)
     );
+    -- a decision on this flight that changed the goal (reopened, marked achieved): the goal as it was
+    -- before, put back if the answer changes or the flight is deleted (app/focus.py decide_on_flight)
+    alter table focus_goal_checks add column if not exists undo jsonb;
 end
 $$;

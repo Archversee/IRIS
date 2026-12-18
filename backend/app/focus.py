@@ -213,6 +213,70 @@ async def suggest(conn, session_id) -> list[dict]:
     return rank_suggestions(broken, open_keys, came_back, recent)
 
 
+# ---- decisions made on a flight (its checklist, or keeping a "came back" suggestion at sign-off)
+# Reopening a goal, or marking a typed one achieved, is tied to the flight it was decided on: the
+# goal's state before it is kept with that flight's check (undo), so answering differently on the
+# same flight, or deleting the flight, puts the goal back as it was.
+_STATE = ("status", "done_at", "done_by_id", "count_from_at", "streak", "reopened")
+
+
+async def _state(conn, goal_id: int) -> dict | None:
+    r = await conn.fetchrow(f"select {', '.join(_STATE)} from focus_goals where id=$1", goal_id)
+    if r is None:
+        return None
+    d = dict(r)
+    for k in ("done_at", "count_from_at"):
+        d[k] = d[k].isoformat() if d[k] else None
+    d["done_by_id"] = str(d["done_by_id"]) if d["done_by_id"] else None
+    return d
+
+
+async def _restore(conn, goal_id: int, undo: dict) -> None:
+    def ts(v):
+        return datetime.fromisoformat(v) if v else None
+    await conn.execute(
+        "update focus_goals set status=$2, done_at=$3, done_by_id=$4::uuid, count_from_at=$5, streak=$6, reopened=$7 "
+        "where id=$1", goal_id, undo["status"], ts(undo["done_at"]), undo["done_by_id"], ts(undo["count_from_at"]),
+        undo["streak"], undo["reopened"])
+
+
+async def decide_on_flight(conn, goal_id: int, session_id, outcome: str, user_id=None) -> None:
+    """Record what was decided about a goal on a flight (outcome: still_working | achieved |
+    came_back_reopened | came_back_left_closed) and apply it: achieved closes a typed goal;
+    came_back_reopened opens the goal again, counting afresh from this flight. An earlier,
+    different answer on the same flight is undone first."""
+    old = await conn.fetchrow("select undo from focus_goal_checks where goal_id=$1 and session_id=$2", goal_id, session_id)
+    if old and old["undo"]:
+        await _restore(conn, goal_id, _j(old["undo"]))
+    before = await _state(conn, goal_id)
+    if before is None:
+        return
+    changes = outcome in ("achieved", "came_back_reopened")
+    await conn.execute(
+        "insert into focus_goal_checks (goal_id, session_id, outcome, undo) values ($1,$2,$3,$4) "
+        "on conflict (goal_id, session_id) do update set outcome=excluded.outcome, undo=excluded.undo, at=now()",
+        goal_id, session_id, outcome, json.dumps(before) if changes else None)
+    if outcome == "achieved":
+        await conn.execute("update focus_goals set status='achieved', done_at=now(), done_by_id=$2 where id=$1",
+                           goal_id, user_id)
+    elif outcome == "came_back_reopened":
+        await conn.execute(
+            "update focus_goals set status='open', streak=0, done_at=null, done_by_id=null, reopened=reopened+1, "
+            "count_from_at=(select coalesce(started_at, created_at) from sessions where id=$2) where id=$1",
+            goal_id, session_id)
+    await recompute(conn, goal_id)
+
+
+async def undo_flight(conn, session_id) -> list[int]:
+    """Before a flight is deleted: put back every goal a decision on it changed (reopened, marked
+    achieved). -> those goals."""
+    rows = await conn.fetch("select goal_id, undo from focus_goal_checks where session_id=$1 and undo is not null",
+                            session_id)
+    for r in rows:
+        await _restore(conn, r["goal_id"], _j(r["undo"]))
+    return [r["goal_id"] for r in rows]
+
+
 async def reopen_from_signoff(conn, goal_id: int, trainee, session_id, at) -> bool:
     """A suggested goal that came back, kept at sign-off: that goal is reopened (one goal per rule,
     its history kept), counting afresh from this flight -- unless this flight's checklist said
@@ -222,11 +286,7 @@ async def reopen_from_signoff(conn, goal_id: int, trainee, session_id, at) -> bo
                                "and outcome='came_back_left_closed'", goal_id, session_id)
     if g is None or g["status"] == "open" or left:
         return False
-    await conn.execute("update focus_goals set status='open', streak=0, done_at=null, done_by_id=null, "
-                       "reopened=reopened+1, count_from_at=$2 where id=$1", goal_id, at)
-    await conn.execute("insert into focus_goal_checks (goal_id, session_id, outcome) values ($1,$2,'came_back_reopened') "
-                       "on conflict (goal_id, session_id) do update set outcome=excluded.outcome, at=now()",
-                       goal_id, session_id)
+    await decide_on_flight(conn, goal_id, session_id, "came_back_reopened")
     return True
 
 
