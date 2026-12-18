@@ -1,0 +1,62 @@
+{
+ "rows": {
+  "Baseline: time to limit": {
+   "roc_auc": 0.9000005308774913,
+   "pr_auc": 0.24553220211335705
+  },
+  "Trend model": {
+   "roc_auc": 0.9821056174551022,
+   "pr_auc": 0.5619657790330069
+  },
+  "Full model (+ gaze, workload)": {
+   "roc_auc": 0.9818665487450025,
+   "pr_auc": 0.5804994963155109
+  }
+ },
+ "events": {
+  "Baseline: time to limit": {
+   "breaches": 445.0,
+   "caught": 82.0,
+   "warnings": 573.0,
+   "right": 78.0,
+   "hours": 38.49399999999999,
+   "median_lead_s": 7.8
+  },
+  "Trend model": {
+   "breaches": 445.0,
+   "caught": 61.0,
+   "warnings": 142.0,
+   "right": 57.0,
+   "hours": 38.49399999999999,
+   "median_lead_s": 4.8,
+   "threshold": 0.052941168419418906
+  },
+  "Full model (+ gaze, workload)": {
+   "breaches": 445.0,
+   "caught": 63.0,
+   "warnings": 150.0,
+   "right": 61.0,
+   "hours": 38.49399999999999,
+   "median_lead_s": 5.6,
+   "threshold": 0.03211112087787752
+  }
+ },
+ "warnable": 299,
+ "real": {
+  "rows": 10632,
+  "positive": 0.028216704288939052,
+  "flights": 19,
+  "Baseline: time to limit": {
+   "roc_auc": 0.7689758355916892,
+   "pr_auc": 0.22578835931948943
+  },
+  "Trend model": {
+   "roc_auc": 0.8674908052651955,
+   "pr_auc": 0.368017722991543
+  },
+  "Full model (+ gaze, workload)": {
+   "roc_auc": 0.8750269389598658,
+   "pr_auc": 0.3216508664338495
+  }
+ }
+}

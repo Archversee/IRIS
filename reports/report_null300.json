@@ -1,0 +1,46 @@
+{
+ "rows": {
+  "Baseline: time to limit": {
+   "roc_auc": 0.9375208060829427,
+   "pr_auc": 0.3275166974501777
+  },
+  "Trend model": {
+   "roc_auc": 0.9877218688300762,
+   "pr_auc": 0.7617433451664702
+  },
+  "Full model (+ gaze, workload)": {
+   "roc_auc": 0.9852162032858154,
+   "pr_auc": 0.7522727626006249
+  }
+ },
+ "events": {
+  "Baseline: time to limit": {
+   "breaches": 515.0,
+   "caught": 13.0,
+   "warnings": 458.0,
+   "right": 13.0,
+   "hours": 39.24700000000001,
+   "median_lead_s": 8.6
+  },
+  "Trend model": {
+   "breaches": 515.0,
+   "caught": 10.0,
+   "warnings": 88.0,
+   "right": 10.0,
+   "hours": 39.24700000000001,
+   "median_lead_s": 7.0,
+   "threshold": 0.011813520851936193
+  },
+  "Full model (+ gaze, workload)": {
+   "breaches": 515.0,
+   "caught": 3.0,
+   "warnings": 72.0,
+   "right": 3.0,
+   "hours": 39.24700000000001,
+   "median_lead_s": 0.2,
+   "threshold": 0.01
+  }
+ },
+ "warnable": 363,
+ "real": null
+}
