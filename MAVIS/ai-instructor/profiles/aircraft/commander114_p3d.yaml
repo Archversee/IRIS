@@ -1,0 +1,47 @@
+name: Commander 114 (Carenado, Prepar3D)
+# How the simulator names this aircraft (TITLE "AC11 Commander 114 - ...", model AC11).
+sim_match: ["Commander 114", "AC11"]
+# Stall speeds are the add-on's aircraft.cfg values (60 clean, 54 full flaps) and vne
+# its max_indicated_speed. The rest are approximate -- check them against the add-on's
+# reference page (Commander114_REF.htm) and tune in the sim.
+v_speeds:
+  vr: 65
+  vx: 76
+  vy: 90
+  pattern_downwind: 100
+  base: 90
+  final: 80
+  vs0: 54
+  vs1: 60
+  vfe: 109
+  va: 118
+  vno: 146
+  vne: 187
+flaps:
+  detents_deg: [0, 10, 20, 25, 35]
+  downwind: 10
+  base: 20
+  final: 35
+  control_style: switch
+power:
+  abeam_rpm: 1900
+pattern:
+  altitude_agl_ft: 1000
+limits:
+  max_alt_ft: 16800
+  max_takeoff_weight_lb: 3140
+# Overrides the lesson's `exercises` values, which are written for the Cessna 172
+# (its 60 kt slow flight and 55 kt stall are at or below this aircraft's stall).
+exercises:
+  slow_kt: 95
+  fast_kt: 125
+  glide_kt: 85
+  slow_flight_kt: 70
+  slow_flight_flaps_kt: 65
+  stall_kt: 62
+  stall_flaps_kt: 58
+  recover_kt: 75
+facts: |
+  Commander 114 (Prepar3D, Carenado): four-seat, single piston engine, retractable gear,
+  constant-speed propeller. Stall about 60 kt clean, 54 kt full flaps. Vne 187 kt.
+  Max takeoff weight 3,140 lb. Speeds other than these are approximate.

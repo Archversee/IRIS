@@ -308,7 +308,8 @@ class FamiliarizationEngine:
         self._geo = PhaseDetector(lesson)        # runway-relative geometry for map/recorder
         self.monitors = Monitors(aircraft, lesson, sim_adapter=sim_adapter)  # reference profiles only
         self.vy = float(aircraft["v_speeds"]["vy"])
-        ex = lesson.get("exercises") or {}
+        # the lesson's values, then the aircraft's own (speeds differ per type)
+        ex = {**(lesson.get("exercises") or {}), **(aircraft.get("exercises") or {})}
         self.hold_s = float(ex.get("straight_level_hold_s", 10))
         self.turn_deg = float(ex.get("turn_deg", 90))
         self.bank = float(ex.get("turn_bank_deg", 20))
@@ -1764,7 +1765,7 @@ class FamiliarizationScorer:
                "sequence": 30, "recovery": 25, "heading": 30, "stall": 30}
 
     def __init__(self, lesson: dict, aircraft: dict):
-        ex = lesson.get("exercises") or {}
+        ex = {**(lesson.get("exercises") or {}), **(aircraft.get("exercises") or {})}
         self.EXERCISES = tuple(s for s in lesson_steps(lesson) if s != "FIND_AIRFIELD")
         self.bank = float(ex.get("turn_bank_deg", 20))
         self.speeds = {"SLOW_CRUISE": float(ex.get("slow_kt", 80)),

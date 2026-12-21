@@ -30,7 +30,7 @@ sim:
       fog:    { theme: "Fogged In" }
       snow:   { theme: "Heavy Snows" }
 
-aircraft_profile: profiles/aircraft/f22_raptor_p3d.yaml   # c172sp_g1000.yaml for MSFS / a P3D with the C172
+aircraft_profile: profiles/aircraft/commander114_p3d.yaml   # c172sp_g1000.yaml for MSFS / a P3D with the C172
 #aircraft_profile: profiles/aircraft/c172sp_g1000.yaml   # c172sp_g1000.yaml for MSFS / a P3D with the C172
 lesson: lessons/basic08_pattern.yaml
 
