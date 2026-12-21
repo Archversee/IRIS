@@ -21,6 +21,11 @@ IRIS React app reaches them through the /mavis proxy).
                                        (adding back runs the full check; a set-aside rule may be saved incomplete)
     GET    /sop/rulesets/{id}/history[?rule_id=]
     GET    /sop/documents/{id}/pages/{n}[/image]
+  Aircraft (profiles/aircraft/<id>.yaml, sop/aircraft_files.py)    -> /sop/rules page
+    GET    /sop/aircraft/{id}          the whole profile (edit form)
+    POST   /sop/aircraft               add one ({name, id?, sim_match, v_speeds, flaps, facts?, copy_from?})
+    PUT    /sop/aircraft/{id}          edit it (the previous file is kept in profiles/aircraft/archive/)
+    DELETE /sop/aircraft/{id}          remove it (file moved to the archive; its rule sets are kept)
   Runtime
     GET    /sop/active/{aircraft}[?lesson_type=normal|emergency|instrument]
                                        enabled rules of the aircraft's active set + active handbook sets
@@ -43,7 +48,7 @@ from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import extract, importer, suggest, validate
+from . import aircraft_files, extract, importer, suggest, validate
 from .drafts import DraftStore
 from .llm_parse import OllamaParser
 from .pipeline import (HANDBOOK_CHUNK_CHARS, HANDBOOK_NUM_CTX, HANDBOOK_OVERLAP_CHARS, MAX_PDF_MB, POH_NUM_CTX,
@@ -87,7 +92,6 @@ class RuleIn(BaseModel):
     lesson_types: list[str] | None = None         # normal | emergency | instrument: the lessons that use the rule
     ref_speed: str | None = None                  # airspeed rules: an aircraft speed (schema.REF_SPEEDS) the numbers
     ref_factor: float | None = None               # are measured from, times this factor ("1.3 VSO")
-    quote_confirmed: bool | None = None           # reviewer checked the page: a quote not found only warns
 
 
 class DraftIn(BaseModel):
@@ -235,6 +239,7 @@ def build_sop_router(state: dict, cfg: dict | None, app_root: Path) -> tuple[API
 
     @r.get("/meta")
     async def meta():
+        guarded = aircraft_files.protected(cfg)
         return {
             "phases": known_phases(), "kinds": list(KINDS), "ops": list(OPS),
             "severities": list(SEVERITIES), "capture_at": list(CAPTURE_AT),
@@ -247,7 +252,10 @@ def build_sop_router(state: dict, cfg: dict | None, app_root: Path) -> tuple[API
             "lesson_types": [{"id": k, "label": v[0], "help": v[1]} for k, v in LESSON_TYPES.items()],
             "ref_speeds": [{"id": k, "label": v[0], "short": v[1], "keys": list(v[2])} for k, v in REF_SPEEDS.items()],
             "books": [{"id": k, "label": v[0], "short": v[1]} for k, v in BOOKS.items()],
+            "speed_fields": [{"id": k, "label": lbl, "required": req} for k, lbl, req in aircraft_files.SPEEDS],
             "aircraft": [{"id": a["id"], "name": a["name"],
+                          # can it be removed from the SOP Rules page (why not, if not)
+                          "protected": guarded.get(a["id"]),
                           "v_speeds": (a["profile"].get("v_speeds") or {}),
                           "flaps": (a["profile"].get("flaps") or {}).get("detents_deg"),
                           "sim_match": a["profile"].get("sim_match") or [],
@@ -255,6 +263,52 @@ def build_sop_router(state: dict, cfg: dict | None, app_root: Path) -> tuple[API
                           "missing_speeds": [REF_SPEEDS[k][1] for k in missing_ref_speeds(a["profile"].get("v_speeds"))]}
                          for a in aircraft_profiles()],
         }
+
+    # ------------------------------------------------------------ aircraft profiles
+    @r.get("/aircraft/{pid}")
+    async def get_aircraft(pid: str):
+        try:
+            return {"id": pid, "profile": aircraft_files.load(pid),
+                    "protected": aircraft_files.protected(cfg).get(pid)}
+        except aircraft_files.ProfileError as e:
+            raise HTTPException(400, str(e))
+        except FileNotFoundError:
+            raise HTTPException(404, f"No aircraft '{pid}'")
+
+    @r.post("/aircraft", status_code=201)
+    async def add_aircraft(body: dict, x_sop_editor: str | None = Header(default=None)):
+        try:
+            pid, warnings = aircraft_files.create(body)
+        except aircraft_files.ProfileError as e:
+            raise HTTPException(400, str(e))
+        except FileExistsError as e:
+            raise HTTPException(409, f"There is already an aircraft with the id '{e}': pick another id")
+        log.info("SOP: aircraft '%s' added by %s", pid, x_sop_editor or "?")
+        return {"id": pid, "warnings": warnings}
+
+    @r.put("/aircraft/{pid}")
+    async def edit_aircraft(pid: str, body: dict, x_sop_editor: str | None = Header(default=None)):
+        try:
+            warnings = aircraft_files.update(pid, body)
+        except aircraft_files.ProfileError as e:
+            raise HTTPException(400, str(e))
+        except FileNotFoundError:
+            raise HTTPException(404, f"No aircraft '{pid}'")
+        log.info("SOP: aircraft '%s' edited by %s", pid, x_sop_editor or "?")
+        return {"id": pid, "warnings": warnings}
+
+    @r.delete("/aircraft/{pid}")
+    async def remove_aircraft(pid: str, x_sop_editor: str | None = Header(default=None)):
+        try:
+            moved = aircraft_files.remove(pid, cfg)
+        except aircraft_files.ProfileError as e:
+            raise HTTPException(400, str(e))
+        except PermissionError as e:
+            raise HTTPException(409, str(e))
+        except FileNotFoundError:
+            raise HTTPException(404, f"No aircraft '{pid}'")
+        log.info("SOP: aircraft '%s' removed by %s (file kept as %s)", pid, x_sop_editor or "?", moved)
+        return {"ok": True, "archived_as": str(moved.relative_to(app_root)) if moved.is_relative_to(app_root) else str(moved)}
 
     # ------------------------------------------------------------ drafts
     def get_draft(did: str) -> dict:

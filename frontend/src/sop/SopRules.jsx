@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { sopApi } from "./sopApi.js";
 import { editable, sameRule, describe, bookShort } from "./ruleText.js";
 import RuleEditor from "./RuleEditor.jsx";
+import AircraftDialog from "./AircraftDialog.jsx";
 import SourceViewer from "./SourceViewer.jsx";
 import { RuleRow, EditorName, useKeyNav, TagFilter, tagMatch, LlmNote, ExportMenu, LessonFilter, lessonMatch } from "./parts.jsx";
 import ConfirmDialog from "../live/components/ConfirmDialog.jsx";
@@ -23,12 +24,16 @@ export default function SopRules() {
   const [meta, setMeta] = useState(null);
   const [sets, setSets] = useState(null);
   const [err, setErr] = useState(null);
+  const [acDialog, setAcDialog] = useState(null);      // {edit: id | null} while the add / edit form is open
+  const [acRemove, setAcRemove] = useState(null);      // aircraft waiting for "remove?" to be confirmed
+  const [acNote, setAcNote] = useState(null);          // {ok?, warnings?} after adding / editing / removing
   const aircraft = params.get("aircraft") || meta?.aircraft?.[0]?.id || "";
   const setId = params.get("set");
   const justSaved = params.get("saved") === "1";
   const view = params.get("view") === "lessons" ? "lessons" : "sets";
 
-  useEffect(() => { sopApi.meta().then(setMeta).catch((e) => setErr(e.message)); }, []);
+  const loadMeta = useCallback(() => sopApi.meta().then(setMeta).catch((e) => setErr(e.message)), []);
+  useEffect(() => { loadMeta(); }, [loadMeta]);
   const loadSets = useCallback(() => {
     sopApi.listSets().then(setSets).catch((e) => setErr(e.message));
   }, []);
@@ -45,6 +50,30 @@ export default function SopRules() {
   const current = forAc.find((s) => s.id === setId) || forAc.find((s) => s.active) || forAc[0] || null;
   const acName = (a) => (a === GENERAL ? "every aircraft" : meta?.aircraft.find((x) => x.id === a)?.name || a);
   const genActive = (sets || []).filter((s) => s.scope === "general" && s.active);
+  const curAc = !isGen ? meta?.aircraft.find((a) => a.id === aircraft) : null;
+  // rule sets saved for an aircraft that's no longer in the list (removed): kept, not shown
+  const acSets = (id) => (sets || []).filter((s) => s.aircraft_profile === id && s.scope !== "general");
+
+  async function acSaved(id, warnings) {
+    const wasNew = !acDialog?.edit;
+    setAcDialog(null);
+    await loadMeta();
+    setAcNote({ ok: wasNew ? "Aircraft added. Upload its SOP to give it rules." : "Aircraft saved. Lessons use the changes from their next start.", warnings });
+    setParams({ aircraft: id });
+  }
+
+  async function acRemoved() {
+    const a = acRemove;
+    setAcRemove(null);
+    try {
+      const r = await sopApi.removeAircraft(a.id);
+      await loadMeta();
+      setAcNote({ ok: `${a.name} removed. Its file was kept as ${r.archived_as} in MAVIS: move it back into profiles/aircraft/ to restore it.` });
+      setParams({});
+    } catch (e) {
+      setErr(e.message);
+    }
+  }
 
   return (
     <div className="sop">
@@ -85,7 +114,27 @@ export default function SopRules() {
               <b>Training handbooks</b>
               <span>{genActive.length ? `${genActive.length} active · ${genActive.reduce((n, s) => n + s.n_enabled, 0)} rules · every aircraft` : "None active · would apply to every aircraft"}</span>
             </button>
+            <button type="button" className="sop-actabs__add" onClick={() => { setAcNote(null); setAcDialog({ edit: null }); }}>
+              <b>+ Add aircraft</b>
+              <span>a new plane to give rules to</span>
+            </button>
           </nav>
+          {curAc && (
+            <div className="sop-acbar">
+              <span className="muted sop-small">
+                Recognised in the sim by: {curAc.sim_match.length ? curAc.sim_match.map((m) => <code key={m}>{m}</code>) : <i>no names — never picked automatically</i>}
+                {curAc.missing_speeds?.length > 0 && <> · no {curAc.missing_speeds.join(", ")}: rules measured from {curAc.missing_speeds.length > 1 ? "those speeds" : "it"} can't be checked</>}
+              </span>
+              <div className="spacer" />
+              <button type="button" className="secondary" onClick={() => { setAcNote(null); setAcDialog({ edit: curAc.id }); }}>Edit aircraft</button>
+              <button type="button" className="secondary sop-danger" disabled={!!curAc.protected}
+                title={curAc.protected || "Remove this aircraft from the list"} onClick={() => setAcRemove(curAc)}>Remove aircraft</button>
+            </div>
+          )}
+          {acNote?.ok && <div className="sop-ok">{acNote.ok}</div>}
+          {acNote?.warnings?.length > 0 && (
+            <div className="sop-warn">Check: <ul>{acNote.warnings.map((w) => <li key={w}>{w}</li>)}</ul></div>
+          )}
           {justSaved && current && (
             <div className="sop-ok">Saved. <b>{current.name}</b> is now {isGen
               ? <>the active {bookShort(meta, current.handbook)} rule set — every lesson uses it from the next start, on top of the aircraft's own rules.</>
@@ -107,6 +156,17 @@ export default function SopRules() {
               onPick={(id) => go({ set: id, saved: null })} onChanged={loadSets} acName={acName} />
           )}
         </>
+      )}
+      {acDialog && meta && (
+        <AircraftDialog meta={meta} editId={acDialog.edit} onClose={() => setAcDialog(null)} onSaved={acSaved} />
+      )}
+      {acRemove && (
+        <ConfirmDialog title={`Remove ${acRemove.name}?`} confirmLabel="Remove"
+          message={`It disappears from this list and MAVIS stops recognising it, so lessons flown in it run without its SOP rules (training-handbook rules still apply). ${
+            acSets(acRemove.id).length
+              ? `Its ${acSets(acRemove.id).length} rule set(s) stay saved and come back if you add an aircraft with the id "${acRemove.id}" again. `
+              : ""}The file is kept in MAVIS's profiles/aircraft/archive/ folder.`}
+          onCancel={() => setAcRemove(null)} onConfirm={acRemoved} />
       )}
     </div>
   );

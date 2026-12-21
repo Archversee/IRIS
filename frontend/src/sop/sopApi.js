@@ -73,6 +73,13 @@ export const sopApi = {
   discardDraft: (id) => req(`/drafts/${id}`, { method: "DELETE" }),
   draftPage: (id, n) => req(`/drafts/${id}/pages/${n}`),
   draftPageImage: (id, n, q = "") => `${BASE}/drafts/${id}/pages/${n}/image?q=${encodeURIComponent(q.slice(0, 200))}`,
+  // aircraft profiles (MAVIS profiles/aircraft/<id>.yaml, sop/aircraft_files.py). The list itself is meta().aircraft
+  getAircraft: (id) => req(`/aircraft/${encodeURIComponent(id)}`),
+  // body: {name, id?, sim_match, v_speeds, flaps, facts?, copy_from?} -> {id, warnings}
+  addAircraft: (body) => req("/aircraft", { method: "POST", body }),
+  editAircraft: (id, body) => req(`/aircraft/${encodeURIComponent(id)}`, { method: "PUT", body }),
+  // the file is moved to profiles/aircraft/archive/; its rule sets are kept
+  removeAircraft: (id) => req(`/aircraft/${encodeURIComponent(id)}`, { method: "DELETE" }),
   // saved rules (aircraft "_general" = training-handbook sets, which apply to every aircraft)
   listSets: (aircraft) => req(`/rulesets${aircraft ? `?aircraft=${encodeURIComponent(aircraft)}` : ""}`),
   getSet: (id) => req(`/rulesets/${id}`),
