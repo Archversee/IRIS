@@ -42,9 +42,32 @@ export function useInstructorVoice(audio, active) {
   const queueRef = useRef([]);         // clips ({url, video?, seq}) waiting their turn
   const playingRef = useRef(false);
   const nextRef = useRef(() => {});    // start the next queued clip
+  const blobsRef = useRef(new Map());  // url -> blob: URL of a clip fetched ahead (null while it is on its way)
+  const usedRef = useRef([]);          // urls of clips already started: their blobs are freed a few clips later
   const heardRef = useRef(null);       // seq of the clip just started, until MAVIS is told it's playing
 
   if (!voiceRef.current && typeof Audio !== "undefined") voiceRef.current = new Audio();
+
+  // A sentence's audio and video are fetched as soon as they are listed, while the sentence
+  // before is still playing, and played from memory. Fetched only when the one before ended
+  // (over Wi-Fi), the avatar froze on the last frame until the next clip had loaded.
+  const prefetch = (url) => {
+    if (!url || blobsRef.current.has(url) || typeof fetch === "undefined") return;
+    blobsRef.current.set(url, null);
+    fetch(url).then((r) => (r.ok ? r.blob() : null)).then((b) => {
+      if (b && blobsRef.current.has(url)) blobsRef.current.set(url, URL.createObjectURL(b));
+    }).catch(() => blobsRef.current.delete(url));
+  };
+  const local = (url) => (url && blobsRef.current.get(url)) || url;
+  const free = (keep = 0) => {       // forget the clips played so far, except the newest `keep`
+    const used = usedRef.current;
+    while (used.length > keep) {
+      const u = used.shift();
+      const b = blobsRef.current.get(u);
+      if (b) URL.revokeObjectURL(b);
+      blobsRef.current.delete(u);
+    }
+  };
 
   // Browsers block play() until the page has had a user gesture; prime the
   // element on any tap/click so later lines (which arrive without one) play.
@@ -68,10 +91,13 @@ export function useInstructorVoice(audio, active) {
       const clip = queueRef.current.shift();
       if (!clip) { playingRef.current = false; setFace(null); return; }
       playingRef.current = true;
+      const aUrl = "/mavis" + clip.url, vUrl = clip.video ? "/mavis" + clip.video : null;
       heardRef.current = clip.seq;          // reported once it actually starts ("playing")
-      voice.src = "/mavis" + clip.url;
+      voice.src = local(aUrl);
       // every sentence: the avatar talks while it plays (its own lip-sync clip if it has one)
-      setFace({ video: clip.video ? "/mavis" + clip.video : null, audio: voice, seq: clip.seq });
+      setFace({ video: vUrl ? local(vUrl) : null, audio: voice, seq: clip.seq, phase: clip.phase ?? 0 });
+      usedRef.current.push(aUrl, ...(vUrl ? [vUrl] : []));
+      free(6);
       voice.play().catch((e) => {
         console.warn("MAVIS voice blocked by the browser:", e);
         playingRef.current = false;
@@ -102,6 +128,8 @@ export function useInstructorVoice(audio, active) {
     playingRef.current = false;
     voiceRef.current?.pause();
     setFace(null);
+    for (const u of blobsRef.current.keys()) usedRef.current.push(u);    // what was fetched ahead is no use now
+    free(0);
   };
 
   // Starting to listen (lesson started, scorecard closed): MAVIS lists only
@@ -145,6 +173,7 @@ export function useInstructorVoice(audio, active) {
     if (!fresh.length) return;
     lastSeqRef.current = fresh[fresh.length - 1].seq;
     queueRef.current.push(...fresh);
+    for (const c of fresh) { prefetch("/mavis" + c.url); if (c.video) prefetch("/mavis" + c.video); }
     if (queueRef.current.length > MAX_QUEUE) queueRef.current = queueRef.current.slice(-MAX_QUEUE);
     // "playing" but paused and not finished: something outside paused it (the tablet
     // interrupted its audio, say) and "ended" will never come -- carry on with the queue

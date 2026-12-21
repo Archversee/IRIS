@@ -14,7 +14,8 @@ avatar is the one tools/musetalk_batch.py prepared (cached under
 saying it -- frames go straight from the GPU into the encoder, at a size made
 for the tablet's avatar box, so a sentence takes a fraction of its own length.
 
-  POST /render {"wav": path, "out": path}  -> {"ok": true, "secs": render time, "frames": n}
+  POST /render {"wav": path, "out": path, "start": frame}  -> {"ok": true, "secs": render time, "frames": n, "end": frame}
+                  (start, optional: which frame of the avatar's loop the clip begins on, 0..N-1)
   GET  /health                             -> {"ok": true, ...} once the models are loaded
 
 --bench WAV renders one file and prints the timing instead of serving.
@@ -47,6 +48,7 @@ ap.add_argument("--decoder", choices=("taesd", "sd"), default="taesd",
 ap.add_argument("--no-tone-match", dest="tone_match", action="store_false",
                 help="don't colour-match the generated lower face to the real skin (see _blend)")
 ap.add_argument("--bench", help="render this WAV once, print the timing, exit")
+ap.add_argument("--bench-start", type=int, default=0, help="the avatar-loop frame --bench starts on")
 ap.add_argument("--bench-out", help="where --bench writes its MP4 (default: next to the WAV)")
 cli = ap.parse_args()
 for _s in (sys.stdout, sys.stderr):            # MuseTalk prints CJK text; Windows consoles are cp1252
@@ -213,13 +215,17 @@ def _blend(i: int, face: np.ndarray, tone: dict) -> np.ndarray:
     return out
 
 
-def render(wav: str, out: str) -> dict:
-    return _worker.submit(_render, wav, out).result()
+def render(wav: str, out: str, start: int = 0) -> dict:
+    return _worker.submit(_render, wav, out, start).result()
 
 
 @torch.no_grad()
-def _render(wav: str, out: str) -> dict:
+def _render(wav: str, out: str, start: int = 0) -> dict:
+    """`start`: which frame of the avatar's loop (0..N-1) the clip begins on. A sentence
+    that starts where the last one ended, or where the idle loop is, has no jump in pose."""
     t0 = time.time()
+    start = int(start) % N
+    lat = latents[start:] + latents[:start] if start else latents      # the loop, begun at `start`
     if True:
         feats, length = audio_processor.get_audio_feature(wav, weight_dtype=dtype)
         chunks = audio_processor.get_whisper_chunk(feats, device, dtype, whisper, length, fps=FPS,
@@ -229,14 +235,20 @@ def _render(wav: str, out: str) -> dict:
             [FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{OUT_W}x{OUT_H}",
              "-r", str(FPS), "-i", "-", "-vf", "scale=flags=accurate_rnd+full_chroma_int+bicubic",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", str(cli.crf),
-             "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp],
+             "-pix_fmt", "yuv420p",
+             # Label the clip BT.709, limited range, like the avatar video it is drawn on, without
+             # touching a pixel (a bitstream filter rewrites only the stream's colour tags). Unlabelled,
+             # a clip this small is decoded by browsers as BT.601: a visibly paler, less red picture
+             # than the avatar's own video next to it.
+             "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0",
+             "-movflags", "+faststart", tmp],
             stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         n = 0
         tone: dict = {}                        # this sentence's running colour correction (see _blend)
         prof = {"audio": time.time() - t0, "gpu": 0.0, "blend": 0.0, "write": 0.0}
         try:
             bs = cli.batch_size
-            for whisper_batch, latent_batch in datagen(chunks, latents, bs, device=device):
+            for whisper_batch, latent_batch in datagen(chunks, lat, bs, device=device):
                 tg = time.time()
                 real = len(latent_batch)
                 if real < bs:
@@ -251,7 +263,7 @@ def _render(wav: str, out: str) -> dict:
                 prof["gpu"] += time.time() - tg
                 for face in faces:
                     tb = time.time()
-                    img = _blend(n % N, face.astype(np.uint8), tone)
+                    img = _blend((start + n) % N, face.astype(np.uint8), tone)
                     tw = time.time()
                     enc.stdin.write(img.tobytes())
                     prof["blend"] += tw - tb
@@ -270,7 +282,7 @@ def _render(wav: str, out: str) -> dict:
                 pass
             raise
         os.replace(tmp, out)
-    return {"ok": True, "secs": round(time.time() - t0, 3), "frames": n,
+    return {"ok": True, "secs": round(time.time() - t0, 3), "frames": n, "start": start, "end": (start + n) % N,
             "prof": {k: round(v, 3) for k, v in prof.items()}}
 
 
@@ -295,7 +307,7 @@ warm_up()
 
 if cli.bench:
     out = cli.bench_out or str(Path(cli.bench).with_suffix(".live.mp4"))
-    r = render(cli.bench, out)
+    r = render(cli.bench, out, cli.bench_start)
     dur = r["frames"] / FPS
     print(f"{r['frames']} frames ({dur:.1f} s of speech) in {r['secs']:.2f} s "
           f"= {r['secs'] / dur:.2f} s per second of speech -> {out}  {r['prof']}")
@@ -322,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(404, {"ok": False})
         try:
             req = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-            self._reply(200, render(str(req["wav"]), str(req["out"])))
+            self._reply(200, render(str(req["wav"]), str(req["out"]), int(req.get("start") or 0)))
         except Exception as e:                 # noqa: BLE001 -- report it, keep serving
             self._reply(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
 

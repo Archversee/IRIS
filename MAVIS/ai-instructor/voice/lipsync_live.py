@@ -110,11 +110,16 @@ class LiveLipsync:
                 p.kill()
 
     # ---- one sentence ---------------------------------------------------------
-    def render(self, wav: Path, out: Path) -> bool:
-        """Blocking: the avatar saying `wav`, written to `out`. False if it failed."""
+    FPS = 25                       # the avatar loop's frame rate (musetalk_live.py --fps)
+    LOOP_FRAMES = 400              # the avatar loop: its first 8 s forward then backward
+
+    def render(self, wav: Path, out: Path, start: int = 0) -> dict | None:
+        """Blocking: the avatar saying `wav`, written to `out`, beginning on frame `start`
+        of its loop. The server's answer ({frames, start, end, ...}), or None if it failed."""
         if not self.ready:
-            return False
-        body = json.dumps({"wav": str(Path(wav).resolve()), "out": str(Path(out).resolve())}).encode()
+            return None
+        body = json.dumps({"wav": str(Path(wav).resolve()), "out": str(Path(out).resolve()),
+                           "start": int(start)}).encode()
         req = urllib.request.Request(f"{self.base}/render", data=body,
                                      headers={"Content-Type": "application/json"})
         try:
@@ -126,10 +131,10 @@ class LiveLipsync:
             except ValueError:
                 res = {"error": str(e)}
             log.warning("live lip-sync failed: %s", res.get("error"))
-            return False
+            return None
         except (urllib.error.URLError, OSError, ValueError) as e:
             log.warning("live lip-sync: no answer from MuseTalk: %s", e)
             if not self._health():
                 self.ready = False
-            return False
-        return bool(res.get("ok")) and Path(out).exists()
+            return None
+        return res if res.get("ok") and Path(out).exists() else None
