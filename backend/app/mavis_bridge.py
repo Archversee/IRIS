@@ -34,6 +34,7 @@ _RECONNECT_DELAY_S = 2.0
 _MAX_RECONNECT_DELAY_S = 30.0
 _FLUSH_INTERVAL_S = 1.0  # batch flight_data inserts instead of one per 5Hz WS tick
 _FLAPS_FULL_DEG = 30.0   # C172 full flap -- only for deriving handle % from flap angle
+_SIM_SOURCE = {"p3d": "P3D", "msfs": "MSFS"}   # MAVIS sim adapter -> sessions.sim_source (replay / mock: MSFS, as before)
 
 # Extra columns this bridge populates beyond the original SimConnect-sourced
 # set in db.FLIGHT_COLUMNS -- see db/schema_mavis_integration.sql. Kept as a
@@ -391,10 +392,13 @@ class MavisBridge:
             await conn.execute(
                 """
                 insert into sessions (id, name, pilot_name, lesson_id, mode, sim_source, source, started_at, pilot_user_id)
-                values ($1, $2, $5, $3, $4, 'MSFS', 'mavis', now(), (select id from users where id::text = $6))
+                values ($1, $2, $5, $3, $4, $7, 'mavis', now(), (select id from users where id::text = $6))
                 on conflict (id) do nothing
                 """,
                 session_id, name, state.get("lesson_id"), sess.get("mode"), who or None, pilot_id,
+                # the simulator MAVIS is connected to (it used to say MSFS for every flight);
+                # the AOI layout a flight uses is per sim + aircraft (app/aoi_layouts.py)
+                _SIM_SOURCE.get(str(state.get("sim_adapter") or "").lower(), "MSFS"),
             )
 
     async def _write_flight_events(self, session_id: UUID, rows: list[tuple]) -> None:

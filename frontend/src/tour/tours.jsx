@@ -466,13 +466,20 @@ export const TOURS = [
       {
         title: "Mark where each instrument is",
         body: <p>An <b>AOI</b> (area of interest) is a box drawn around one instrument, like the airspeed
-          indicator. The eye tracker then knows which instrument the pilot was looking at. You only need to do this
-          when the panel layout changes.</p>,
+          indicator. The eye tracker then knows which instrument the pilot was looking at. Zones are saved per
+          simulator and aircraft, so you only draw them <b>once per plane</b>.</p>,
+      },
+      {
+        target: sel("aoi-layouts"),
+        title: "1. Pick a plane",
+        body: <p>Every simulator + aircraft that has been flown. A plane marked <i>Not drawn yet</i> still needs its
+          zones; until then its flights use the default layout.</p>,
       },
       {
         target: sel("aoi-session"),
-        title: "1. Pick a recording",
-        body: <p>Choose any session that has an instrument-panel video.</p>,
+        title: "…or a flight",
+        body: <p>Or choose any session with an instrument-panel video: you then edit the layout of the plane it
+          was flown in.</p>,
       },
       {
         target: sel("aoi-frame"),
@@ -487,7 +494,8 @@ export const TOURS = [
       {
         target: sel("aoi-zones"),
         title: "Your zones",
-        body: <p>Every zone you've drawn. They're shared by all sessions.</p>,
+        body: <p>This plane's zones. Every flight in the same simulator and aircraft uses them. You can also copy
+          them from another plane with the same cockpit (e.g. another livery).</p>,
       },
     ],
   },

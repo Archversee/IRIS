@@ -152,7 +152,7 @@ export function useSessionData({ id, live }) {
     let cancelled = false;
     api.summary(id).then((sm) => { if (!cancelled) setSummary(sm); })
       .catch((e) => { if (!cancelled) setErr(e.status === 403 ? e.detail : e.message); });
-    api.listAoiZones().then(setAoiZones).catch(() => {});
+    api.listAoiZones(id).then(setAoiZones).catch(() => {});   // the AOI layout of the plane flown
     api.listRoutes().then(setRoutes).catch(() => setRoutes([]));
     return () => { cancelled = true; };
   }, [id]);

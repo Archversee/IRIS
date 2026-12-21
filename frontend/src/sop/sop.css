@@ -239,6 +239,17 @@ kbd { font: inherit; font-size: var(--fs-xs); padding: 0 5px; border: 1px solid 
 @media (max-width: 760px) { .sop-doctype__opts { grid-template-columns: 1fr; } }
 .sop-actabs__gen { border-style: dashed !important; }
 .sop-actabs__gen.is-on { border-style: solid !important; }
+.sop-actabs__add { border-style: dashed !important; background: transparent !important; }
+.sop-actabs__add b { color: var(--accent); }
+
+/* ---- aircraft: the selected plane's bar + add / edit form (AircraftDialog.jsx) ---- */
+.sop-acbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -4px 0 12px; }
+.sop-acbar code { margin: 0 3px; padding: 1px 6px; border-radius: 4px; background: var(--panel-2); border: 1px solid var(--border); }
+.mavis-confirm-card.sop-acdialog { width: min(820px, 94vw); max-width: none; max-height: 90vh; overflow-y: auto; text-align: left; }
+.sop-acdialog .sop-grid { align-items: end; }
+.sop-acdialog__h { margin: 16px 0 0; font-size: var(--fs-md); }
+.sop-acdialog textarea { width: 100%; resize: vertical; font: inherit; }
+.sop-warn ul { margin: 4px 0 0; padding-left: 18px; }
 .sop-gen-note { margin: -4px 0 10px; }
 .sop-llmnote { font-size: var(--fs-md); line-height: 1.5; padding: 8px 12px; margin: 8px 0; border-radius: 0 6px 6px 0;
   border-left: 3px solid var(--accent); background: rgba(74, 168, 255, 0.07); }

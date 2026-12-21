@@ -4,7 +4,7 @@
 export const EDITABLE = ["kind", "title", "phases", "metric", "target", "tol_hi", "tol_lo",
   "min_value", "max_value", "op", "value", "gate_phase", "capture_at", "conditions",
   "severity", "source_quote", "source_page", "note", "enabled", "tags", "aoi", "gaze_measure",
-  "lesson_types", "ref_speed", "ref_factor"];
+  "lesson_types", "ref_speed", "ref_factor", "quote_confirmed"];
 
 /** The kinds of lesson that use a rule (never empty: a rule without any is a normal-circuit rule). */
 export const lessonTypes = (r) => (r.lesson_types?.length ? r.lesson_types : ["normal"]);

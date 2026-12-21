@@ -9,13 +9,12 @@
   PUT /progress/expert-flights/{session_id}  instructors: {"expert": true|false}
 
 Expensive parts are cached and filled in lazily, a bounded number per request:
-  session_progress_stats  app/progress.session_stats() per flight (redone when the AOI zones change)
+  session_progress_stats  app/progress.session_stats() per flight (redone when its AOI layout changes)
   incident_findings       the findings of each broken-rule moment (routers/incidents.py)
 `pending` in a response = how many are still to be worked out (the page asks again).
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 from uuid import UUID
@@ -23,7 +22,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from .. import access, db
+from .. import access, aoi_layouts, db
 from ..auth import current_user
 from ..progress import (CAUSE_KIND, CAUSES, STATS_VERSION, coaching_summary, flight_label, insights,
                         learning_curve, phase_scan_table, pilot_of, rule_impact, session_stats)
@@ -87,14 +86,12 @@ async def _sessions(conn, user: dict) -> list[dict]:
     return out
 
 
-async def _version(conn) -> tuple[str, list[dict]]:
-    zones = [dict(z) for z in await conn.fetch("select name, x1, y1, x2, y2 from aoi_zones order by id")]
-    h = hashlib.sha1(json.dumps(zones, sort_keys=True, default=str).encode()).hexdigest()[:10]
-    return f"{STATS_VERSION}:{h}", zones
-
-
-async def _stats(conn, sid: UUID, version: str, zones: list[dict], budget: list[int]) -> tuple[dict | None, bool]:
-    """-> (session_stats() or None, still_pending)"""
+async def _stats(conn, sid: UUID, budget: list[int]) -> tuple[dict | None, bool]:
+    """-> (session_stats() or None, still_pending). Cached per flight, keyed on the
+    zones of the AOI layout that flight uses, so redrawing a plane's zones redoes
+    just that plane's flights."""
+    zones = await aoi_layouts.zones_for_session(conn, sid)
+    version = f"{STATS_VERSION}:{aoi_layouts.zones_hash(zones)}"
     row = await conn.fetchrow("select version, stats from session_progress_stats where session_id=$1", sid)
     if row and row["version"] == version:
         return _j(row["stats"]), False
@@ -158,12 +155,12 @@ def _compact(st: dict | None) -> dict | None:
                          "median_reaction_s": reacts[len(reacts) // 2] if reacts else None}}
 
 
-async def _expert_table(conn, version: str, zones: list[dict], budget: list[int]) -> tuple[dict, int, int]:
+async def _expert_table(conn, budget: list[int]) -> tuple[dict, int, int]:
     """-> (phase_scan_table of the expert flights, how many expert flights, pending)"""
     ids = [r["session_id"] for r in await conn.fetch("select session_id from progress_expert_flights")]
     got, pending = [], 0
     for sid in ids:
-        st, p = await _stats(conn, sid, version, zones, budget)
+        st, p = await _stats(conn, sid, budget)
         pending += int(p)
         if st:
             got.append(st)
@@ -191,11 +188,10 @@ async def pilot(name: str, user: dict = Depends(current_user)):
         sess = [s for s in await _sessions(conn, user) if s["pilot"].lower() == name.strip().lower() and not s["expert"]]
         if not sess:
             raise HTTPException(404, f"No flights for {name}")
-        version, zones = await _version(conn)
         flights, stats = [], []
         for s in reversed(sess):                      # newest first, so the latest flights fill in first
             rules, p = await _rules(conn, s["id"], find_budget)
-            st, p2 = await _stats(conn, s["id"], version, zones, stat_budget)
+            st, p2 = await _stats(conn, s["id"], stat_budget)
             pending += p + int(p2)
             ts = s.get("started_at") or s.get("created_at")
             flights.append({"id": str(s["id"]), "label": flight_label(s), "at": ts.isoformat() if ts else None,
@@ -205,7 +201,7 @@ async def pilot(name: str, user: dict = Depends(current_user)):
             stats.append(st)
         flights.reverse()
         stats.reverse()
-        expert, n_expert, p = await _expert_table(conn, version, zones, stat_budget)
+        expert, n_expert, p = await _expert_table(conn, stat_budget)
         pending += p
     checked = [f for f in flights if f["checked"]]
     for f in flights:
@@ -227,7 +223,6 @@ async def cohort(user: dict = Depends(require_instructor), last: int = 5):
     stat_budget, find_budget, pending = [MAX_NEW_STATS], [MAX_NEW_FINDINGS], 0
     async with db.acquire() as conn:
         sess = await _sessions(conn, user)
-        version, zones = await _version(conn)
         by_pilot: dict[str, dict] = {}
         for s in reversed(sess):                            # newest first
             if s["expert"]:
@@ -239,10 +234,10 @@ async def cohort(user: dict = Depends(require_instructor), last: int = 5):
             pending += n
             if rules is None:
                 continue
-            st, n = await _stats(conn, s["id"], version, zones, stat_budget)
+            st, n = await _stats(conn, s["id"], stat_budget)
             pending += int(n)
             p["flights"].append({**rules, "pilot": s["pilot"], "stats": st})
-        expert, n_expert, n = await _expert_table(conn, version, zones, stat_budget)
+        expert, n_expert, n = await _expert_table(conn, stat_budget)
         pending += n
     flights = [f for p in by_pilot.values() for f in p["flights"]]
     causes: dict[str, int] = {}

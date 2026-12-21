@@ -35,7 +35,7 @@ from ..incident_explain import ModelTimeout, ask_model, debrief_settings, unsupp
 from ..units import number_digits
 from ..progress import pilot_of
 from .incidents import cached_findings, write_note
-from .progress import _stats, _version
+from .progress import _stats
 from .rule_results import require_instructor
 
 log = logging.getLogger(__name__)
@@ -122,8 +122,7 @@ async def _facts(conn, sid: UUID) -> dict:
                                   "phase": x.get("phase"), "peak_text": x.get("peak_text"), "dur_s": x.get("dur_s"),
                                   "findings": found})
     incidents.sort(key=lambda i: i["t_s"] or 0)
-    version, zones = await _version(conn)
-    stats, _ = await _stats(conn, sid, version, zones, [1])
+    stats, _ = await _stats(conn, sid, [1])      # with the AOI layout of the plane flown
     previous = await _previous(conn, dict(s))
     return build_facts(session, {"strictness": ev["strictness"], "signed_off": bool(ev["signed_off_at"]),
                                  "instructor_comment": ev["instructor_comment"]} if ev else None,

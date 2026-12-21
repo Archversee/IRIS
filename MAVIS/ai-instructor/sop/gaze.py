@@ -263,8 +263,13 @@ async def load_eye(conn, session_id, t0: float | None = None, t1: float | None =
                                f"where {where} order by ts", *args)
     except Exception:                    # no eye table (MAVIS without IRIS)
         return [], []
+    # the zones of the AOI layout drawn for this flight's sim + aircraft (IRIS
+    # db/schema_aoi_layouts.sql), else IRIS's default layout -- the same ones IRIS uses
     try:
-        zones = await conn.fetch("select name, x1, y1, x2, y2 from aoi_zones")
-    except Exception:
-        zones = []
+        zones = await conn.fetch("select name, x1, y1, x2, y2 from iris_aoi_zones_for($1::uuid)", str(session_id))
+    except Exception:                    # an IRIS without AOI layouts: its one shared layout
+        try:
+            zones = await conn.fetch("select name, x1, y1, x2, y2 from aoi_zones")
+        except Exception:
+            zones = []
     return [dict(e) for e in eye], [dict(z) for z in zones]
