@@ -55,9 +55,9 @@ class Settings(BaseSettings):
     # (case-insensitive substring), so nobody has to pick them by hand.
     # Override with CAPTURE_OTW_TITLE / CAPTURE_INSTRUMENT_TITLE in .env.
     # Prepar3D v6: main window "Lockheed Martin(R) Prepar3D(R) v6 ...", instruments = the
-    # undocked "Multi Function Display" window. Tried after the MSFS titles below (MSFS wins if both are open).
+    # Air Manager panel window (titled with the panel's name). Tried after the MSFS titles below (MSFS wins if both are open).
     capture_p3d_otw_title: str = "Prepar3D"
-    capture_p3d_instrument_title: str = "Multi Function Display"
+    capture_p3d_instrument_title: str = "AC11 Commander 114"
     capture_otw_title: str = "Microsoft Flight Simulator"
     capture_instrument_title: str = "Cessna 172"
 
