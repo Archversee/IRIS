@@ -145,6 +145,9 @@ kbd { font: inherit; font-size: var(--fs-xs); padding: 0 5px; border: 1px solid 
 .sop-quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: rgba(74, 168, 255, 0.06); border-radius: 0 6px 6px 0;
   font-size: var(--fs-md); line-height: 1.5; white-space: pre-wrap; }
 .sop-quote-edit { display: grid; grid-template-columns: 1fr 90px; gap: 6px; }
+.sop-field label.sop-quote-confirm { margin-top: 6px; align-items: flex-start; text-transform: none; letter-spacing: normal;
+  font-weight: 400; font-size: var(--fs-sm); }
+.sop-quote-confirm input { margin-top: 2px; }
 
 /* ---- source page ---- */
 .sop-source__head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }

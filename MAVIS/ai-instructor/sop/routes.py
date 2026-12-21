@@ -87,6 +87,7 @@ class RuleIn(BaseModel):
     lesson_types: list[str] | None = None         # normal | emergency | instrument: the lessons that use the rule
     ref_speed: str | None = None                  # airspeed rules: an aircraft speed (schema.REF_SPEEDS) the numbers
     ref_factor: float | None = None               # are measured from, times this factor ("1.3 VSO")
+    quote_confirmed: bool | None = None           # reviewer checked the page: a quote not found only warns
 
 
 class DraftIn(BaseModel):

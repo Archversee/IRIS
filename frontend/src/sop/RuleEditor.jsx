@@ -47,6 +47,9 @@ function Num({ meta, rule, k, label, set, disabled }) {
 export default function RuleEditor({ meta, rule, onChange, readOnly = false, quoteEditable = false }) {
   const set = (patch) => onChange({ ...rule, ...patch });
   const dis = readOnly;
+  // an LLM-drafted rule whose quote isn't found (below 85 %) is blocked: the reviewer can vouch for it
+  const canConfirmQuote = !!rule.source_quote && (rule.quote_confirmed
+    || (rule.origin === "llm" && rule.quote_score != null && rule.quote_score < 0.85));
   const k = rule.kind;
   const metrics = meta.metrics;
   const rel = canRef(rule) && !!rule.ref_speed;      // numbers are differences from an aircraft speed
@@ -283,6 +286,13 @@ export default function RuleEditor({ meta, rule, onChange, readOnly = false, quo
           </div>
         ) : (
           <blockquote className="sop-quote">{rule.source_quote || <span className="muted">No source — added by hand</span>}</blockquote>
+        )}
+        {canConfirmQuote && (
+          <label className="sop-toggle sop-quote-confirm">
+            <input type="checkbox" checked={!!rule.quote_confirmed} disabled={dis}
+              onChange={(e) => set({ quote_confirmed: e.target.checked })} />
+            <span>I checked the SOP page: it says this. Use the rule even though the quote isn't found in the extracted text.</span>
+          </label>
         )}
       </Field>
       <Field label="Note" wide htmlFor="sop-note">

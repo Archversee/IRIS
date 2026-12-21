@@ -261,6 +261,18 @@ alter table flight_rules drop constraint if exists flight_rules_ref_check;
 alter table flight_rules add constraint flight_rules_ref_check
     check (ref_speed is null or (metric = 'ias' and kind in ('band', 'limit', 'event', 'capture')));
 
+-- ---------------------------------------------------------------------
+-- v6: reviewer-confirmed quotes. Additive; safe to re-run.
+--
+-- An LLM-drafted rule whose source_quote isn't found in the extracted SOP
+-- text (quote_score < 0.85) can't be used. quote_confirmed = true records
+-- that the reviewer compared the rule with the SOP page and vouches for it
+-- (the text extraction or OCR lost or garbled the passage): the quote check
+-- then only warns. Who set it is in flight_rule_history.
+-- ---------------------------------------------------------------------
+alter table flight_rules
+    add column if not exists quote_confirmed boolean not null default false;
+
 -- Which rules each curriculum lesson checks (MAVIS sop/lesson_plans.py; MAVIS
 -- also creates this when first used). A lesson checks the rules recommended for
 -- it (their phases are flown in it), plus `added`, minus `removed`; with

@@ -818,6 +818,21 @@ def main() -> int:
     ch = extract.make_chunks(pages, 3000)
     check("chunks carry page markers", all(c.text.startswith("[[PAGE") for c in ch) and len(ch) >= 3)
 
+    # a reviewer can vouch for an LLM rule whose quote isn't found (OCR / extraction lost the passage)
+    lost_q = {"kind": "limit", "title": "Flap speed", "metric": "ias", "max_value": 85, "severity": "caution",
+              "phases": [], "conditions": [], "lesson_types": ["normal"], "origin": "llm",
+              "source_quote": "Never fly above 85 KIAS while the flaps are extended to thirty degrees.", "source_page": 2}
+    _iss, fatal = validate.assess(dict(lost_q), PH, PAGES, OCR)
+    check("an LLM rule whose quote isn't found is blocked", (fatal or "").startswith(validate.QUOTE_NOT_FOUND), fatal)
+    iss, fatal = validate.assess(dict(lost_q, quote_confirmed=True), PH, PAGES, OCR)
+    check("...unless the reviewer confirmed it: then it only warns", fatal is None
+          and any("you confirmed it against the SOP page" in i for i in iss), (iss, fatal))
+    foreign = dict(lost_q, quote_confirmed=True, source_quote="Oil Pressure, Minimum: 20 PSI.", metric="rpm", max_value=None,
+                   min_value=20, as_written={"min": 20, "unit": "rpm"})
+    _iss, fatal = validate.assess(foreign, PH, {**PAGES, 4: "Oil Pressure, Minimum: 20 PSI."}, OCR)
+    check("...but confirming never lets a quantity the sim can't measure through", bool(fatal)
+          and fatal.startswith("the quote gives"), fatal)
+
     print("\nall passed" if not _fails else f"\n{_fails} FAILED")
     return 1 if _fails else 0
 

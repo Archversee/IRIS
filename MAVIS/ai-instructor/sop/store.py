@@ -23,7 +23,7 @@ RULE_FIELDS = ("kind", "title", "phases", "metric", "target", "tol_hi", "tol_lo"
                "min_value", "max_value", "op", "value", "gate_phase", "capture_at",
                "conditions", "severity", "source_quote", "source_page", "quote_score",
                "note", "enabled", "tags", "aoi", "gaze_measure", "set_aside", "set_aside_reason",
-               "lesson_types", "ref_speed", "ref_factor")
+               "lesson_types", "ref_speed", "ref_factor", "quote_confirmed")
 SCHEMA_OUTDATED = ("The rules database is from an older version of MAVIS - run "
                    "psql -U postgres -d postgres -f db/schema_sop_rules.sql (it is safe to re-run)")
 _JSONB = {"conditions", "llm_draft", "before", "after"}
@@ -81,8 +81,8 @@ class RuleStore:
                     return False, "The SOP tables don't exist yet - run db/schema_sop_rules.sql"
                 n = await c.fetchval("select count(*) from information_schema.columns where table_schema='public' "
                                      "and table_name='flight_rules' and column_name = any($1::text[])",
-                                     ["lesson_types", "ref_speed", "ref_factor", "set_aside"])
-                return (True, None) if n == 4 else (False, SCHEMA_OUTDATED)
+                                     ["lesson_types", "ref_speed", "ref_factor", "set_aside", "quote_confirmed"])
+                return (True, None) if n == 5 else (False, SCHEMA_OUTDATED)
         except Exception as e:
             return False, f"Postgres not reachable ({e})"
 
@@ -352,7 +352,7 @@ def _db_val(k: str, v):
         return list(v or [])
     if k == "enabled":
         return True if v is None else bool(v)
-    if k == "set_aside":
+    if k in ("set_aside", "quote_confirmed"):
         return bool(v)
     return v
 

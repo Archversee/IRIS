@@ -28,6 +28,7 @@ QUOTE_MIN = 0.85          # below this the quote isn't in the SOP -> auto-reject
 QUOTE_MAX = 1000          # characters kept of a quote (handbook rules quote a whole passage)
 LLM_NOTE = "LLM summary of the passage: "   # prefix of the note the handbook prompt writes
 QUOTE_EXACT = 0.999
+QUOTE_NOT_FOUND = "quote not found in the SOP"   # start of the blocking reason a reviewer can override
 
 _NUM_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 
@@ -837,7 +838,7 @@ def check_provenance(rule: dict, pages: dict[int, str], ocr_pages: set[int]) -> 
                 break
     rule["quote_score"] = round(score, 3)
     if score < QUOTE_MIN:
-        return issues, f"quote not found in the SOP (best match {score:.0%})"
+        return issues, f"{QUOTE_NOT_FOUND} (best match {score:.0%})"
     if page != rule.get("source_page"):
         issues.append(f"Page corrected from {rule.get('source_page')} to {page}")
         rule["source_page"] = page
@@ -1006,7 +1007,10 @@ def assess(rule: dict, phases: list[str], pages: dict[int, str], ocr_pages: set[
         p_issues, p_fatal = check_provenance(rule, pages, ocr_pages)
         issues += p_issues
         if p_fatal:
-            if (rule.get("origin") == "llm" and not rule.get("imported")) or p_fatal.startswith("the quote gives"):
+            if rule.get("quote_confirmed") and p_fatal.startswith(QUOTE_NOT_FOUND):
+                # the reviewer compared the rule with the page and vouched for it: warn, don't block
+                issues.append(f"{p_fatal[0].upper()}{p_fatal[1:]} - you confirmed it against the SOP page")
+            elif (rule.get("origin") == "llm" and not rule.get("imported")) or p_fatal.startswith("the quote gives"):
                 fatal = fatal or p_fatal
             else:
                 # typed in by hand, or imported from a rules file that was already reviewed: warn, don't block
