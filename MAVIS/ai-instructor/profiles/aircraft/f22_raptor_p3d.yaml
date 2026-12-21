@@ -1,0 +1,36 @@
+name: Lockheed Martin F-22 Raptor (Prepar3D v6 stock)
+# Stand-in aircraft while the Cessna 172 isn't installed in this P3D. Speeds are
+# approximate KIAS values for the P3D stock F-22 (its Aircraft.cfg stall speeds:
+# 120 clean / 95 full flaps), NOT real-aircraft data -- tune against actual flights.
+# How the simulator names this aircraft (P3D TITLE / ATC MODEL / ATC TYPE).
+sim_match: ["F-22", "F22", "Raptor"]
+v_speeds:
+  vr: 150
+  vx: 250
+  vy: 300
+  pattern_downwind: 200
+  base: 170
+  final: 150
+  vs0: 95
+  vs1: 120
+  vfe: 250
+  vfe_10: 250
+  va: 350
+  vno: 450
+  vne: 700
+flaps:
+  detents_deg: [0, 100]
+  downwind: 0
+  base: 0
+  final: 100
+  control_style: switch
+power:
+  abeam_rpm: 80          # jet: N1 %, not engine RPM
+pattern:
+  altitude_agl_ft: 1500
+limits:
+  max_alt_ft: 60000
+  max_takeoff_weight_lb: 83500
+facts: |
+  Prepar3D stock F-22 Raptor, used as a test aircraft: twin-engine afterburning jet fighter.
+  Stall ~120 kt clean, ~95 kt landing configuration. Approach ~150 kt. All figures approximate.

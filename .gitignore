@@ -32,5 +32,8 @@ MAVIS/ai-instructor/data/sop/
 frontend/public/media/avatar/lines/
 MAVIS/ai-instructor/data/avatar_lines/
 
+
+# built P3D SimConnect bridge (compiled from adapters/p3d_bridge/P3DBridge.cs on first use)
+MAVIS/ai-instructor/adapters/p3d_bridge/bin/
 # made-up flights from ml/synthetic/synth_flights.py (big, and remade exactly from the seed)
 ml/synthetic/out/

@@ -29,7 +29,7 @@ def build_session(rt):
         # Free Flight flies from wherever the aircraft is: none of the lesson loaded
         # underneath (its airborne start, clock, briefing or demos) is applied
         free = bool(rt.session.get("free_flight"))
-        if rt.cfg["sim"]["adapter"] == "msfs":
+        if rt.cfg["sim"]["adapter"] in ("msfs", "p3d"):
             await rt._connect_msfs_with_retries()
         # every run starts with a free aircraft, whatever the last one left it in
         # (the holds below are this run's own, and it lets go of them itself)
@@ -37,7 +37,7 @@ def build_session(rt):
         if free or not rt.lesson.get("airborne_start"):
             await rt._reposition_if_due()
         gen = rt.run_gen["n"]
-        if rt.cfg["sim"]["adapter"] == "msfs":
+        if rt.cfg["sim"]["adapter"] in ("msfs", "p3d"):
             if not free and not rt.lesson.get("airborne_start"):
                 tel = await rt.loop.run_in_executor(None, rt.sim.get_telemetry)
                 # left in the air (an airborne lesson ended early): this one starts on the runway
@@ -146,7 +146,7 @@ def build_session(rt):
             return                      # a double-click shouldn't restart twice
         async with relaunching:
             await restart()
-            if not rt.lesson.get("airborne_start") and rt.cfg["sim"]["adapter"] == "msfs":
+            if not rt.lesson.get("airborne_start") and rt.cfg["sim"]["adapter"] in ("msfs", "p3d"):
                 await rt._connect_msfs_with_retries()
                 if not await rt._to_runway_start():
                     raise RuntimeError("Couldn't move the aircraft back to the start of the "
