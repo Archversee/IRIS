@@ -37,6 +37,13 @@ async function req(path, opts = {}) {
   return res.json();
 }
 
+// ?a=1&b=2 from an object, leaving out empty values
+function query(params) {
+  const q = Object.entries(params).filter(([, v]) => v != null && v !== "")
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+  return q ? `?${q}` : "";
+}
+
 const json = (method, body) => ({
   method,
   headers: { "Content-Type": "application/json" },
@@ -68,6 +75,14 @@ async function reqWithProgress(path, onProgress) {
     onProgress?.(loaded, total);
   }
   return JSON.parse(await new Blob(chunks).text());
+}
+
+// a file from the API -> {blob, filename} (the name the server gave it)
+async function download(path, fallbackName) {
+  const res = await fetch(BASE + path, withAuth());
+  if (!res.ok) throw await httpError(res);
+  const cd = res.headers.get("content-disposition") || "";
+  return { blob: await res.blob(), filename: /filename="?([^";]+)"?/.exec(cd)?.[1] || fallbackName };
 }
 
 function winQuery(win) {
@@ -198,6 +213,37 @@ export const api = {
     req(`/rule-results/${resultId}/incidents/${index}/explain${winQuery(win)}`, { method: "POST" }),
   setRuleVerdict: (resultId, body) => req(`/rule-results/${resultId}`, json("PATCH", body)),
   signOffRules: (id, body) => req(`/sessions/${id}/rule-results/sign-off`, json("POST", body)),
+  // Sign-off queue (backend app/routers/signoff.py): flights waiting for an instructor
+  signoffQueue: (params = {}) => req(`/signoff/queue${query(params)}`),
+  signoffNext: (after, days) => req(`/signoff/next${query({ after, days })}`),
+  signoffCount: () => req("/signoff/count"),
+  // the flight's checklist (made the first time it's opened from the queue), and one answer
+  signoffItems: (id) => req(`/signoff/sessions/${id}/items`),
+  // MAVIS's voice kept with the flight (backend app/voice.py): clips with when they were heard / cut off
+  sessionVoice: (id) => req(`/sessions/${id}/voice`),
+  // what of the flight this instructor has been shown while it played (Sign-off queue, guided replay)
+  signoffViews: (id) => req(`/signoff/sessions/${id}/views`),
+  // focus goals (backend app/routers/focus.py): {trainee_id} or {name}; close / reopen by hand; this flight's
+  focusGoals: (params) => req(`/focus-goals${query(params)}`),
+  setFocusStatus: (goalId, status) => req(`/focus-goals/${goalId}`, json("PATCH", { status })),
+  sessionFocus: (id) => req(`/sessions/${id}/focus`),
+  focusSuggest: (sessionId) => req(`/focus-goals/suggest${query({ session_id: sessionId })}`),
+  // how the sign-offs are going (Progress → Instructor dashboard): days 7 / 30 / 90 / 0 = all time
+  signoffStats: (days) => req(`/signoff/stats${query({ days })}`),
+  // the silent early-warning test (backend/app/routers/ml.py): how the trend predictor would have done
+  earlyWarning: (days, model) => req(`/ml/early-warning${query({ days, model })}`),
+  // the ML test page (backend/app/ml_lab.py): made-up flights, kept apart from real ones
+  mlLab: () => req("/ml/lab"),
+  mlLabRun: (body) => req("/ml/lab/run", json("POST", body)),
+  mlLabFlights: (runId) => req(`/ml/lab/runs/${runId}/flights`),
+  mlLabFlight: (runId, idx) => req(`/ml/lab/runs/${runId}/flights/${idx}`),
+  mlLabModel: (version) => req("/ml/lab/model", json("PUT", { version })),
+  // admins: training data (dataset A) as a zip -> {blob, filename}
+  mlExport: (days) => download(`/ml/export${query({ days })}`, "iris_dataset_a.zip"),
+  // admins: everything recorded about the flights, anonymised (backend/app/ml_raw_export.py)
+  mlRawExport: (days, eye) => download(`/ml/raw-export${query({ days, eye })}`, "iris_flights.zip"),
+  addSignoffViews: (id, body) => req(`/signoff/sessions/${id}/views`, json("POST", body)),
+  answerItem: (itemId, body) => req(`/signoff/items/${itemId}/answer`, json("POST", body)),
   getRuleStrictness: (userId) => req(`/users/${userId}/rule-strictness`),
   setRuleStrictness: (userId, strictness) => req(`/users/${userId}/rule-strictness`, json("PUT", { strictness })),
 };

@@ -180,6 +180,7 @@ export default function ScreensPanel({
   onGroundMouseDown, onGroundMouseMove, onGroundMouseUp,
   live, onCaptureOtw, onStopOtw, onCaptureInstrument, onStopInstrument,
   fitGround,
+  caption = null,          // Review: what MAVIS is saying at the playhead (useMavisVoice.js), over the OTW view
 }) {
   useStreamBinding(otwVideoRef, otwStream);
   useStreamBinding(instrumentVideoRef, instrumentStream);
@@ -215,6 +216,12 @@ export default function ScreensPanel({
               muted playsInline preload="auto" />
           ) : null}
           {hasOtw && lookingAtOtw && <GazeHalo gaze={gaze} stretch={gazeStretch} eased={live} />}
+          {caption && (
+            <div className={"voice-caption" + (caption.cut ? " is-cut" : "")} aria-live="polite">
+              <span className="voice-caption__who">MAVIS</span> {caption.text}
+              {caption.cut && <span className="voice-caption__cut"> ✂ cut off{caption.cutBy ? ` by ${caption.cutBy}` : ""}</span>}
+            </div>
+          )}
         </div>
       </div>
 

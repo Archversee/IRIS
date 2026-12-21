@@ -23,7 +23,7 @@ from uuid import UUID
 import asyncpg
 import websockets
 
-from . import db, deleted_sessions
+from . import db, deleted_sessions, skills, voice
 from .config import settings
 from .routers import adapter, leaderboard
 from .routers.stream import ingest_external_sample
@@ -179,7 +179,7 @@ def map_scorecard_row(session_id: UUID, state: dict, sc: dict) -> tuple:
 
 class _SessionCursor:
     __slots__ = ("seen", "ended", "transcript_len", "last_scorecard_seq", "row_buffer", "events_sig", "flights_sig",
-                 "aircraft")
+                 "aircraft", "provenance", "voice_sig", "voice_urls")
 
     def __init__(self):
         self.seen = False
@@ -199,6 +199,9 @@ class _SessionCursor:
         self.events_sig: str | None = None   # last flight_events list written, to skip unchanged pushes
         self.flights_sig: str | None = None  # same, for the session_flights list
         self.aircraft: str | None = None     # sim aircraft last written to sessions.aircraft
+        self.provenance: tuple | None = None  # (aircraft profile, sim adapter, MAVIS version) last written
+        self.voice_sig: str | None = None     # this session's voice-log entries last written (app/voice.py)
+        self.voice_urls: set[str] = set()     # clip audio already being copied from MAVIS
 
 
 class MavisBridge:
@@ -294,6 +297,21 @@ class MavisBridge:
                                    "where id = $1 and coalesce(aircraft, '') = ''", session_id, aircraft)
             cur.aircraft = aircraft
 
+        # where the data came from (db/schema_schools.sql): the aircraft profile the SOP
+        # matched, MAVIS's sim adapter (msfs / replay / mock) and MAVIS's version.
+        # Each is filled once, when first known, and never overwritten.
+        prov = ((state.get("sop") or {}).get("aircraft_id"), state.get("sim_adapter"), state.get("app_version"))
+        if any(prov) and prov != cur.provenance:
+            try:
+                async with db.acquire() as conn:
+                    await conn.execute(
+                        "update sessions set aircraft_profile = coalesce(aircraft_profile, $2), "
+                        "sim_adapter = coalesce(sim_adapter, $3), mavis_version = coalesce(mavis_version, $4) "
+                        "where id = $1", session_id, *(str(v) if v else None for v in prov))
+                cur.provenance = prov
+            except asyncpg.UndefinedColumnError:     # schema_schools.sql not applied
+                cur.provenance = prov
+
         fields = map_telemetry_fields(state)
         if fields is not None and not cur.ended:
             # fields has every FLIGHT_COLUMNS key except session_id (index 0);
@@ -311,6 +329,24 @@ class MavisBridge:
             cur.transcript_len = len(transcript)
             if events:
                 await db.copy_rows("coaching_events", COACHING_EVENT_COLUMNS, events)
+
+        # MAVIS's voice log: what it said, when each device heard it, what was cut off (app/voice.py).
+        # Entries change for a few seconds after they appear (devices report, a cut-off comes): upsert
+        # them whenever the log changes, and copy each new clip's audio while MAVIS still has it.
+        said = [e for e in state.get("voice_log") or [] if e.get("session_id") == raw_sid]
+        if said:
+            sig = json.dumps(said, sort_keys=True)
+            if sig != cur.voice_sig:
+                cur.voice_sig = sig
+                try:
+                    await voice.save_log(session_id, said)
+                except asyncpg.UndefinedTableError:      # voice_clips not created yet
+                    pass
+                for e in said:
+                    url = e.get("url")
+                    if url and url not in cur.voice_urls:
+                        cur.voice_urls.add(url)
+                        asyncio.create_task(voice.fetch(session_id, e, voice.mavis_http_base(self.ws_url)))
 
         flights = state.get("flights")
         if flights is not None:
@@ -374,6 +410,10 @@ class MavisBridge:
             await conn.executemany(
                 f"insert into flight_events ({cols}) values ({params}) "
                 f"on conflict (session_id, seq) do update set {sets}", rows)
+            try:            # the ACS skill each step trains, from the lesson file (app/skills.py)
+                await skills.fill(conn, session_id)
+            except Exception as e:      # schema_ml.sql not applied yet: never block saving the events
+                log.debug("skill codes not filled: %s", e)
 
     async def _write_session_flights(self, session_id: UUID, rows: list[tuple]) -> None:
         """Upsert the session's flights (one per Start / Fly again), keyed by flight number."""

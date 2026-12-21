@@ -133,3 +133,12 @@ scoring:
   grade_bands: [[88, "A"], [76, "B"], [64, "C"], [50, "D"]]
   retry_caps:  { "1": 85, "2": 78, "3": 70 }
   retry_cap_floor: 60
+
+# ACS skill codes (FAA-S-ACS-6C, Private Pilot Airplane: Area.Task) for each step / phase of
+# this lesson -- the common skill list that lets progress be compared across schools and
+# aircraft (docs/ML_DATA_FORMAT.md). IRIS copies them onto the flight's events
+# (flight_events.skill_codes). MAVIS doesn't use them. A step not listed has no ACS task.
+skill_codes:
+  FINAL: [PA.IV.B]
+  FLARE_TOUCHDOWN: [PA.IV.B]
+  ROLLOUT: [PA.IV.B]
