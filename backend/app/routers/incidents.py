@@ -20,7 +20,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import access, db
+from .. import access, aoi_layouts, db
 from ..auth import current_user
 from ..incident_explain import debrief_settings, explain
 from ..incidents import MAX_WINDOW_S, MIN_WINDOW_S, analyse
@@ -100,7 +100,7 @@ async def load_incident(result_id: int, index: int, before: float | None = None,
                                       "where session_id=$1 and ts between $2 and $3 order by ts", sid, lo, hi)
         eye = await conn.fetch(f"select {_EYE_COLS} from eye_tracking_data "
                                "where session_id=$1 and ts between $2 and $3 order by ts", sid, lo, hi)
-        zones = await conn.fetch("select name, x1, y1, x2, y2 from aoi_zones")
+        zones = await aoi_layouts.zones_for_session(conn, sid)     # the layout of the plane flown
         try:
             # data: MAVIS's live rule alert (code SOP_RULE) names the rule it was about
             coaching = await conn.fetch("select ts, who, code, message, data->>'rule_id' as rule_id, "
@@ -121,7 +121,7 @@ async def load_incident(result_id: int, index: int, before: float | None = None,
                      "checked_at": c["eye_clock_checked_at"].isoformat() if c["eye_clock_checked_at"] else None}
         except Exception:      # backend not restarted since the eye-clock columns were added
             clock = {}
-    out = analyse(rule, v, [dict(r) for r in flight], [dict(r) for r in eye], [dict(z) for z in zones],
+    out = analyse(rule, v, [dict(r) for r in flight], [dict(r) for r in eye], zones,
                   [dict(x) for x in coaching], strictness=ev["strictness"] if ev else None,
                   elevation_ft=ev["elevation_ft"] if ev else None,
                   pupil_baseline_mm=round(baseline, 3) if baseline else None, clock=clock,

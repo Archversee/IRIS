@@ -152,8 +152,13 @@ async def main():
         print(f"  {table}: {n} rows")
     if (d / "aoi_zones.csv").is_file() and not await c.fetchval("select count(*) from aoi_zones"):
         for z in rd("aoi_zones.csv"):
-            await c.execute("insert into aoi_zones (name, x1, y1, x2, y2) values ($1, $2, $3, $4, $5)", z["name"],
-                            float(z["x1"]), float(z["y1"]), float(z["x2"]), float(z["y2"]))
+            if z.get("sim") or z.get("aircraft"):      # one plane's layout (db/schema_aoi_layouts.sql)
+                await c.execute("insert into aoi_zones (name, x1, y1, x2, y2, sim, aircraft) "
+                                "values ($1, $2, $3, $4, $5, $6, $7)", z["name"], float(z["x1"]), float(z["y1"]),
+                                float(z["x2"]), float(z["y2"]), z.get("sim") or None, z.get("aircraft") or None)
+            else:
+                await c.execute("insert into aoi_zones (name, x1, y1, x2, y2) values ($1, $2, $3, $4, $5)", z["name"],
+                                float(z["x1"]), float(z["y1"]), float(z["x2"]), float(z["y2"]))
         print("  aoi_zones: from the export")
     await c.close()
     if a.run_silent_test:

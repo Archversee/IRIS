@@ -33,7 +33,7 @@ from uuid import UUID
 
 import yaml
 
-from . import db, ml_models, skills
+from . import aoi_layouts, db, ml_models, skills
 from .aoi_roles import role_of
 from .config import settings
 from .incidents import _t, gaze_target
@@ -120,7 +120,7 @@ async def _load(conn, sid: UUID) -> dict | None:
         "where session_id = $1 order by seq", sid)]
     eye = [dict(r) for r in await conn.fetch(
         f"select {_EYE_COLS} from eye_tracking_data where session_id = $1 order by ts", sid)]
-    zones = [dict(r) for r in await conn.fetch("select name, x1, y1, x2, y2 from aoi_zones")] if eye else []
+    zones = await aoi_layouts.zones_for_session(conn, sid) if eye else []     # the plane's AOI layout
     calls = [dict(r) for r in await conn.fetch(
         "select ts, code, data from coaching_events where session_id = $1 and who is distinct from 'trainee' "
         "order by ts", sid)]

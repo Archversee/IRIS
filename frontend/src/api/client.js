@@ -179,14 +179,18 @@ export const api = {
     return `${proto}//${window.location.host}${BASE}/sessions/${id}/stream/subscribe`;
   },
 
-  listAoiZones: () => req("/aoi-zones"),
-  createAoiZone: (body) =>
-    req("/aoi-zones", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }),
+  // AOI zones belong to a layout: one per simulator + aircraft (backend app/aoi_layouts.py).
+  // listAoiZones(sessionId): the zones that flight uses (its plane's layout, else the default)
+  listAoiZones: (sessionId) => req(`/aoi-zones${query({ session_id: sessionId })}`),
+  layoutAoiZones: ({ sim, aircraft } = {}) => req(`/aoi-zones${query({ sim, aircraft })}`),
+  sessionAoiLayout: (sessionId) => req(`/aoi-zones/session/${sessionId}`),
+  aoiLayouts: () => req("/aoi-zones/layouts"),
+  createAoiZone: (body) => req("/aoi-zones", json("POST", body)),
+  renameAoiZone: (id, name) => req(`/aoi-zones/${id}`, json("PATCH", { name })),
   deleteAoiZone: (id) => req(`/aoi-zones/${id}`, { method: "DELETE" }),
+  copyAoiLayout: (source, target, replace = true) =>
+    req("/aoi-zones/layouts/copy", json("POST", { source, target, replace })),
+  deleteAoiLayout: ({ sim, aircraft } = {}) => req(`/aoi-zones/layouts${query({ sim, aircraft })}`, { method: "DELETE" }),
 
   // SOP / handbook rule checks of a session (backend/app/routers/rule_results.py).
   // MAVIS computes them (sopApi.evaluate); the instructor's verdicts and sign-off go here.

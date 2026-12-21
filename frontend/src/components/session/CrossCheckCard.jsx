@@ -14,7 +14,7 @@ export default function CrossCheckCard({ sessionId }) {
 
   useEffect(() => {
     api.eye(sessionId).then(setEye).catch((e) => setErr(e.message));
-    api.listAoiZones().then(setZones).catch(() => {});
+    api.listAoiZones(sessionId).then(setZones).catch(() => {});   // the AOI layout of the plane flown
   }, [sessionId]);
 
   const data = useMemo(() => {

@@ -60,11 +60,30 @@ class AoiZoneCreate(BaseModel):
     y1: float
     x2: float
     y2: float
+    # the layout it belongs to (app/aoi_layouts.py): the simulator + aircraft whose
+    # panel it was drawn on. Both empty = the default layout.
+    sim: str | None = None
+    aircraft: str | None = None
 
 
 class AoiZone(AoiZoneCreate):
     id: int
     role: str | None = None   # instrument the name means (app/aoi_roles.py), None = not recognised
+
+
+class AoiZoneRename(BaseModel):
+    name: str
+
+
+class AoiLayoutKey(BaseModel):
+    sim: str | None = None
+    aircraft: str | None = None
+
+
+class AoiLayoutCopy(BaseModel):
+    source: AoiLayoutKey
+    target: AoiLayoutKey
+    replace: bool = True      # drop the target's zones first (else add to them)
 
 
 # ---- ingest result --------------------------------------------------

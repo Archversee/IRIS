@@ -112,7 +112,7 @@ One flight = one session_id. Join everything on session_id.
 | shadow_runs.csv | flight | the silent early-warning test: record = its track record (breaches, warnings, lead times) |
 | shadow_predictions.csv | second with some risk | the predictor's p5 / p10 / p20; warned = when it would have spoken |
 | trainee_baselines.csv | trainee and eye signal | their usual fixation / blink rate |
-| aoi_zones.csv | area of interest drawn on the instrument panel | |
+| aoi_zones.csv | area of interest drawn on the instrument panel | sim, aircraft = the layout it belongs to (both empty: the default layout). A flight uses its sim + plane's layout, else the default (`db/schema_aoi_layouts.sql`) |
 | dataset_a.csv | second of one rule (training rows) | features + labels, as `docs/ML_DATA_FORMAT.md` §4 / §13 (only with "training rows") |
 
 Counts: see manifest.json.
@@ -237,8 +237,10 @@ async def write(path: str, session_ids: list[UUID], *, eye: bool = True, trainin
                 except Exception as e:      # a table this database doesn't have (feature not installed)
                     log.info("raw export: %s left out (%s)", file, e)
                     counts[file] = None
+            # sim + aircraft: the plane's layout the zone belongs to (db/schema_aoi_layouts.sql)
+            layouts = await conn.fetchval("select to_regproc('iris_aoi_zones_for') is not null")
             z.writestr("aoi_zones.csv", _csv([dict(r) for r in await conn.fetch(
-                "select name, x1, y1, x2, y2 from aoi_zones order by id")]))
+                f"select name, x1, y1, x2, y2{', sim, aircraft' if layouts else ''} from aoi_zones order by id")]))
             if training_rows:
                 n = 0
                 f, w = _writer(z, "dataset_a.csv")

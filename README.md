@@ -110,8 +110,9 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
    psql -U postgres -d postgres -f db/schema_rule_results.sql
    ```
    `db/schema_schools.sql` (schools, and which school / aircraft profile / sim
-   adapter each flight came from) is left out on purpose: the backend applies
-   it at every startup, after adding the column it depends on.
+   adapter each flight came from) and `db/schema_aoi_layouts.sql` (AOI zones
+   saved per simulator + aircraft) are left out on purpose: the backend
+   applies them at every startup, after adding the columns they depend on.
 4. **Backend settings (optional).** The backend reads `backend/.env` if it
    exists. Create it only to change a default:
    ```ini
