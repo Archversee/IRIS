@@ -272,6 +272,9 @@ after the first spoken question.
 
 To undo, set `stt_model: small.en` again.
 
+How a spoken question travels through MAVIS, which models it uses and where to look when it is
+slow: [`MAVIS/ai-instructor/docs/voice-latency.md`](MAVIS/ai-instructor/docs/voice-latency.md).
+
 ### 4.4 Proxy
 
 ```powershell

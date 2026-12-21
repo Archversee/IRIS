@@ -7,6 +7,43 @@ Your program plays that video next to the sound.
 
 This folder installs everything for you. You do not need to know Python.
 
+## How it works
+
+MuseTalk keeps your video and **redraws only the mouth area** to match the sound. It **hears
+audio but makes none**: the output is a silent video, and your program plays the sound.
+
+**Once per avatar** (done by the installer):
+
+| Step | What happens | Uses |
+|---|---|---|
+| 1. Split the video | Cuts the first 8 s into frames, looped forward then backward | FFmpeg |
+| 2. Find the face | Locates the face in every frame | Face detector + DWPose |
+| 3. Mask the mouth area | Marks which pixels may be replaced | Face-parsing model |
+| 4. Compress the faces | Encodes each face, with and without its lower half | VAE encoder |
+| 5. Save | Stores it all so it is not repeated | Disk |
+
+**For every sentence** (done by the server):
+
+| Step | What happens | Uses |
+|---|---|---|
+| 6. Take the audio | Your WAV file of the sentence | Your text-to-speech or a recording |
+| 7. Analyse the sound | Sound features for each video frame (25 per second) | Whisper (tiny) |
+| 8. Draw the mouth | Fills in the hidden lower face to match the sound, 16 frames at a time | MuseTalk's UNet |
+| 9. Turn into pictures | Converts the result back into face images | TAESD decoder |
+| 10. Paste back | Colour-matches and blends each face into the full frame | OpenCV (CPU) |
+| 11. Make the video | Encodes a silent MP4 | FFmpeg (CPU) |
+
+**The UNet** (step 8) is the part that draws the mouth: MuseTalk's own model, `unet.pth`. It
+takes the face with its lower half hidden (the head pose), a complete copy of the face (what
+this person's mouth looks like) and the sound features (what shape to make). Its U shape
+shrinks the picture to understand the face, then rebuilds it, passing fine detail across. Image
+generators run a UNet many times per picture; MuseTalk runs it **once per frame**, which is why
+it can keep up with live speech.
+
+**Text-to-speech is not part of the kit.** A text-to-speech model (such as Kokoro) turns text
+into audio. Whisper normally does the reverse (audio into text); here only its "listening"
+half is used, to describe the sounds to MuseTalk. Any WAV works, including your own voice.
+
 ## What you need
 
 | | |
@@ -61,6 +98,23 @@ sentence's `end` as the next `start` and the head does not jump between sentence
 - Keep the video locked to the audio's clock when you play it, and show a plain still or looping
   video for any sentence whose render is not ready yet.
 
+## Is it using the graphics card?
+
+MuseTalk has no CPU/GPU setting: it uses the graphics card if PyTorch can see one, and the CPU
+(far too slow for live talking) if not. To check:
+
+- **The server window** says `MuseTalk live: NVIDIA ...` (graphics card) or
+  `MuseTalk live: CPU (slow)`.
+- **Without starting it** (PowerShell; change the path if MuseTalk is installed elsewhere):
+
+  ```
+  & "$env:USERPROFILE\lipsync\MuseTalk\.venv\Scripts\python.exe" -c "import torch; print(torch.cuda.is_available())"
+  ```
+
+  `True` means the graphics card will be used.
+- **While it renders**, run `nvidia-smi -l 1`: `GPU-Util` jumps. An idle server shows 0% but
+  still holds graphics memory.
+
 ## Choosing the avatar video
 
 - One person, **facing the camera**, head fairly steady, **mouth mostly closed**.
@@ -90,7 +144,7 @@ prepared, add `-RedoAvatar` to the same command (keeping its name).
   are no blinks or nods in time with speech.
 - **Each clip starts at the avatar's first frame unless you pass `start`**, so the pose jumps at
   the start of every sentence. Pass the previous clip's `end` as the next `start` (see above) and
-  fade each clip in over about 0.2 seconds.
+  fade each clip in (see "Making it smooth" below).
 - Video is half-size (smaller than your original) and a little soft around the mouth. That is the
   price of speed. (`musetalk_server.py --decoder sd --scale 1` is sharper and several times slower.)
 - Tested with **English speech** only.
@@ -108,13 +162,56 @@ prepared, add `-RedoAvatar` to the same command (keeping its name).
 | `start_server.bat` | **Made by the install**: starts the server |
 | `test_result.mp4`, `test_speech.wav`, `install.log` | **Made by the install**: the test video, its speech, and a log |
 
-## Playing the clips smoothly (for a developer)
+## Making it smooth (less choppy)
 
-- **Update = restart the server.** A server started before you changed `musetalk_server.py` keeps running the old code. Stop whatever listens on its port, then start it again (`start_server.bat`). A render reply that has `"start"` and `"end"` is the new version.
-- **Never leave the last frame on screen.** When a clip ends, play the idle loop made from the same frames, beginning on the frame the clip ended on (the server returns it as `end`).
-- **Fetch the next clip while the current one plays**, and play it from memory. Fetching only when the previous one ends freezes the picture for the length of the download.
-- **Start each clip on the frame where the picture is** (`start`), so the head doesn't jump.
-- The GPU is the limit: about 0.3 s of rendering per second of speech on a free card, far slower if a game is using it. Render one clip at a time.
+We built this into a talking tutor and fixed several kinds of choppiness. Some fixes are
+already in this kit's server; the rest belong in **your program's video player**.
+
+### Already done by the server (nothing to do)
+
+| Problem | Fix |
+|---|---|
+| Rendering too slow to keep up | A small fast decoder (TAESD), face data prepared once, models kept loaded |
+| First sentence, or a short last group of frames, renders slowly | A warm-up render at start-up; every group padded to the same size |
+| Mouth area darker than the skin around it (flashes when speaking) | Colour-matched to the real skin, smoothed from frame to frame |
+| Clip looks paler than the avatar video | Colour type (BT.709) written into the clip |
+| Head jumps between sentences | `start` / `end` frame numbers (your program passes them on) |
+
+### To do in your program
+
+| Problem | Fix |
+|---|---|
+| Picture freezes on the last frame between sentences | When a clip ends, switch to the idle loop (below) on the frame in `end`. We wait only 0.05 s for a next clip first |
+| Freeze while the next clip downloads | Fetch it while the current one plays, and play it from memory |
+| Freeze while the next sentence is being made | Make the next sentence's audio **and** video before the current one finishes |
+| Head jumps at the start of a sentence | Pass the frame the picture will be on as `start` |
+| Visible pop between two clips | Use two video layers. Show the new one only once it is playing, and fade it in over 0.4 s. If it starts within 6 frames of the picture, a plain cut is better |
+| Lips drift from the sound | Keep the video locked to the audio's clock |
+
+In our browser test, these cut the gaps between sentences from **0.17-0.6 s** (some held for
+over 1 s) to **0.07 s or less**. Your result depends on your player and graphics card.
+
+### The idle loop
+
+This is what plays when nobody is speaking. It must be made from the **same 8 seconds** as the
+avatar, so that frame 120 of the loop is the same pose as frame 120 of a clip. In PowerShell,
+with FFmpeg installed:
+
+```
+ffmpeg -t 8 -i avatar.mp4 -an -filter_complex "[0:v]fps=25,trim=end_frame=200,setpts=PTS-STARTPTS,split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1[v]" -map "[v]" -c:v libx264 -crf 20 -g 12 -pix_fmt yuv420p -bsf:v "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0" -movflags +faststart idle_loop.mp4
+```
+
+It gives 400 frames. Play it on repeat. The frame it is on is
+`round(currentTime * 25) % 400`; when choosing `start`, add the frames that will pass while
+the clip renders.
+
+### Keeping it fast
+
+- **Render one sentence at a time.** Long pieces of speech take longer to start.
+- **Keep other heavy programs off the graphics card.** A game can make renders several times
+  slower.
+- **Restart the server after any update.** A server that was already running keeps the old
+  code. A render reply containing `"start"` and `"end"` is the current version.
 
 ## Troubleshooting
 
