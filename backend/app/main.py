@@ -7,10 +7,11 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import access, auth, db, deleted_sessions, eye_clock, incident_explain, mavis_bridge, recordings, videos
+from . import (access, auth, db, deleted_sessions, eye_clock, incident_explain, mavis_bridge, ml_lab, ml_shadow, recordings,
+               schools, videos, voice)
 from .config import settings
 from .routers import (accounts, adapter, aoi_zones, analytics, capture, data, debrief, incidents, ingest, leaderboard, progress,
-                      routes, rule_results, sessions, stream, workload)
+                      routes, rule_results, sessions, signoff, focus as focus_routes, ml as ml_routes, stream, workload)
 
 os.makedirs(settings.video_dir, exist_ok=True)
 
@@ -36,10 +37,16 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).warning("rule results schema not applied: %s", e)
     await deleted_sessions.ensure_schema()  # so the bridge never brings a discarded session back
     await mavis_bridge.ensure_schema()  # flight_events (MAVIS event start/end times)
+    await voice.ensure_schema()  # voice_clips: MAVIS's voice kept with the flight (Review plays it back)
     try:
         await leaderboard.ensure_schema()  # leaderboard_entries + its circuit/aircraft/expert columns
     except Exception as e:  # e.g. sessions table not created yet -- never block startup
         logging.getLogger(__name__).warning("leaderboard schema not applied: %s", e)
+    # last: needs users, sessions.pilot_user_id and the rule-check tables to exist
+    await schools.ensure_schema()  # schools; school / aircraft profile / sim adapter on flights; who signed off (id)
+    await signoff.ensure_schema()  # how each flight was signed off (Sign-off queue: via, review_seconds)
+    await ml_shadow.ensure_schema()  # ML groundwork: skill codes, trainee baselines, silent early-warning runs
+    await ml_lab.ensure_schema()  # the ML test page: a run cut short by a restart is marked failed
     # Background WS client into MAVIS -- reconnects on its own if MAVIS
     # isn't up yet/goes away, so this never blocks IRIS's own startup or
     # crashes the app when MAVIS is offline. See docs/INTEGRATION_PLAN.md §1b.
@@ -76,6 +83,10 @@ app.include_router(recordings.router)
 app.include_router(eye_clock.router)
 app.include_router(incidents.router)
 app.include_router(progress.router)
+app.include_router(signoff.router)
+app.include_router(focus_routes.router)
+app.include_router(ml_routes.router)
+app.include_router(voice.router, dependencies=[Depends(access.viewer)])
 app.include_router(debrief.router)
 app.include_router(workload.router, dependencies=[Depends(access.viewer)])
 

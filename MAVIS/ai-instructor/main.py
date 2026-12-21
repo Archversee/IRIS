@@ -2,6 +2,7 @@
 
     python main.py                          # mock sim (config default)
     python main.py --sim msfs               # real MSFS via SimConnect
+    python main.py --sim p3d                # Prepar3D v6 via the SDK's SimConnect (adapters/sim_p3d.py)
     python main.py --sim msfs --input udp   # MSFS + joystick PTT (hid_forwarder on sim PC)
 """
 from __future__ import annotations
@@ -73,7 +74,7 @@ async def amain(cfg):
     # with retries) so the web server/menu/reading-lessons all come up
     # regardless of MSFS's state. mock/replay have no such dependency, so
     # they still connect immediately as before.
-    if cfg["sim"]["adapter"] != "msfs":
+    if cfg["sim"]["adapter"] not in ("msfs", "p3d"):
         rt.sim.connect()
     rt.lesson = lesson_for_sim(cfg, rt.sim, rt.lesson)
 
@@ -186,6 +187,9 @@ async def amain(cfg):
                    "lesson_id": rt.lesson_id,
                    "lesson_catalog": catalog,
                    "app_version": APP_VERSION,
+                   # which sim adapter is feeding telemetry (msfs | replay | mock): IRIS stores
+                   # it on the session so replayed / mock flights can be told apart from real ones
+                   "sim_adapter": cfg["sim"]["adapter"],
                    "lesson_list": flatten_lessons(catalog),
                    "reading_lessons": {lid: mod.as_state() for lid, mod in READING_LESSONS.items()},
                    "active_lesson": lesson_meta(catalog, rt.lesson_id) or {"id": rt.lesson_id, "title": rt.lesson.get("name", rt.lesson_id), "available": True},
@@ -254,6 +258,7 @@ async def amain(cfg):
                "compare_reference": rt.compare_reference, "save_reference": rt.save_reference,
                "set_reference": rt.set_reference,
                "reading_say": rt.reading_say,
+               "voice_heard": rt.voice_heard,
                "instructor_unlock": rt.instructor_unlock,
                "instructor_lock": rt.instructor_lock,
                "instructor_rename": rt.instructor_rename,
@@ -418,7 +423,7 @@ def _wrap(fn):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="config.yaml")
-    ap.add_argument("--sim", choices=["mock", "msfs", "replay"],
+    ap.add_argument("--sim", choices=["mock", "msfs", "p3d", "replay"],
                     help="sim adapter (overrides config sim.adapter)")
     ap.add_argument("--input", choices=["none", "udp", "local_hid"],
                     help="control input source (overrides config input.mode)")

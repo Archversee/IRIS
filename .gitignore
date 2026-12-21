@@ -17,6 +17,8 @@ logs/
 *.mov
 *.m4v
 *.log
+# MAVIS's voice, kept with each flight for Review (backend/app/voice.py): <video_dir>/voice/
+**/videos/voice/
 # MAVIS media now lives in frontend/public/media (served at /media by the
 # frontend, and still MAVIS's web.media_dir). Mock-mode out-the-window clips
 # (~900 MB each) and replay recordings are local-only.
@@ -29,3 +31,9 @@ MAVIS/ai-instructor/data/sop/
 # count of sentences MAVIS has spoken without one -- both local
 frontend/public/media/avatar/lines/
 MAVIS/ai-instructor/data/avatar_lines/
+
+
+# built P3D SimConnect bridge (compiled from adapters/p3d_bridge/P3DBridge.cs on first use)
+MAVIS/ai-instructor/adapters/p3d_bridge/bin/
+# made-up flights from ml/synthetic/synth_flights.py (big, and remade exactly from the seed)
+ml/synthetic/out/

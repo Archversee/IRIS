@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { VIDEO_SYNC_TOLERANCE, VIDEO_SYNC_TOLERANCE_PLAYING } from "./constants.js";
 
+// How far a playing video may drift from the playhead before it's put back. Fast playback (4x,
+// 8x: skimming, the sign-off replay) gets more room: a browser can't keep a recording within
+// 0.75 s at 8x, and every put-back is a seek that stalls it again (it crawled below 1x).
+function playingTolerance(speed) {
+  return VIDEO_SYNC_TOLERANCE_PLAYING * Math.max(1, speed / 2);
+}
+
 export function useSyncedVideo(ref, src, offsetSec, curT, playing, speed) {
   // Dragging across the timeline updates curT on every mousemove -- many
   // times a second. Re-issuing video.currentTime before the browser's
@@ -25,14 +32,14 @@ export function useSyncedVideo(ref, src, offsetSec, curT, playing, speed) {
     const video = ref.current;
     if (!video || !src) return;
     const onSeeked = () => {
-      const tolerance = playing ? VIDEO_SYNC_TOLERANCE_PLAYING : VIDEO_SYNC_TOLERANCE;
+      const tolerance = playing ? playingTolerance(speed) : VIDEO_SYNC_TOLERANCE;
       if (Math.abs(video.currentTime - latestTargetRef.current) > tolerance) {
         video.currentTime = latestTargetRef.current;
       }
     };
     video.addEventListener("seeked", onSeeked);
     return () => video.removeEventListener("seeked", onSeeked);
-  }, [src, playing]);
+  }, [src, playing, speed]);
 
   useEffect(() => {
     const video = ref.current;
@@ -42,7 +49,7 @@ export function useSyncedVideo(ref, src, offsetSec, curT, playing, speed) {
     const target = Math.max(0, Math.min(at, video.duration));
     latestTargetRef.current = target;
     if (video.seeking) return; // let the in-flight seek finish -- the "seeked" listener above will catch up to `target` once it does
-    const tolerance = playing ? VIDEO_SYNC_TOLERANCE_PLAYING : VIDEO_SYNC_TOLERANCE;
+    const tolerance = playing ? playingTolerance(speed) : VIDEO_SYNC_TOLERANCE;
     if (Math.abs(video.currentTime - target) > tolerance) {
       video.currentTime = target;
     } else if (playing && at !== target) {
@@ -50,7 +57,7 @@ export function useSyncedVideo(ref, src, offsetSec, curT, playing, speed) {
     } else if (playing && video.paused && !video.ended) {
       video.play().catch(() => {});
     }
-  }, [curT, src, playing, offsetSec, loaded]);
+  }, [curT, src, playing, offsetSec, loaded, speed]);
 
   useEffect(() => {
     const video = ref.current;

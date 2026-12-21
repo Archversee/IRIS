@@ -151,3 +151,14 @@ step_notes:
       Last one. Ease the power back and descend to {tgt_alt:,} feet on the altimeter, then level off and hold it.
     pilot: >-
       Descend to {tgt_alt:,} feet and level off.
+
+# ACS skill codes (FAA-S-ACS-6C, Private Pilot Airplane: Area.Task) for each step / phase of
+# this lesson -- the common skill list that lets progress be compared across schools and
+# aircraft (docs/ML_DATA_FORMAT.md). IRIS copies them onto the flight's events
+# (flight_events.skill_codes). MAVIS doesn't use them. A step not listed has no ACS task.
+skill_codes:
+  STRAIGHT_LEVEL: [PA.VIII.A]
+  TIMED_TURN_LEFT: [PA.VIII.D]
+  TIMED_TURN_RIGHT: [PA.VIII.D]
+  COMPASS_TURN: [PA.VIII.D]
+  DESCEND_TO: [PA.VIII.C]

@@ -128,6 +128,7 @@ export default function SessionTimeline({
   playing, onTogglePlay, seek, onRestart,
   speed, setSpeed,
   live, followingLive, goLive,
+  strip = null,       // Review from the Sign-off queue: the whole-flight strip + guided replay (ReplayStrip.jsx)
 }) {
   // the Live Monitor (readOnly) leaves out what comes from the after-flight workload index
   const metrics = readOnly ? METRICS_NO_INDEX : METRICS;
@@ -200,6 +201,8 @@ export default function SessionTimeline({
           </div>
         )}
       </div>
+      {/* lined up with the chart's plot area, so a time is at the same x on both */}
+      {strip && <div className="tl-strip" style={{ marginLeft: PLOT_LEFT, marginRight: CHART_MARGIN.right }}>{strip}</div>}
       {!readOnly && <div className="tl-clock">{curT.toFixed(1)}s / {totalT.toFixed(1)}s</div>}
       {!readOnly && <div className="tl-transport">
         <button className="tl-btn" title="Restart" onClick={onRestart}>↺</button>
@@ -212,7 +215,9 @@ export default function SessionTimeline({
           <option value={0.5}>0.5×</option>
           <option value={1}>1×</option>
           <option value={2}>2×</option>
+          <option value={4}>4×</option>
           <option value={5}>5×</option>
+          <option value={8}>8×</option>
         </select>
         {live && !followingLive && (
           <button className="tl-btn go-live" title="Jump back to the live edge" onClick={goLive}>● Go Live</button>

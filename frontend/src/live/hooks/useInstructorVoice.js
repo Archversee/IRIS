@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { setFace } from "../voice/faceSync.js";
+import { mavisApi } from "../api/mavisApi.js";
 
 // MAVIS doesn't play its voice itself when voice.output is "tablet" (the
 // default in config.yaml): it synthesises each line, a sentence at a time, to
@@ -12,6 +13,22 @@ import { setFace } from "../voice/faceSync.js";
 // While a sentence plays, the avatar shows its talking loop (voice/faceSync.js);
 // a fixed sentence with a pre-made lip-sync clip comes with `video`, and then
 // the avatar shows that clip in step with this audio instead.
+// Each clip, as it starts playing here, is reported to MAVIS (POST /voice/heard): MAVIS's
+// voice log keeps when each device heard it, so IRIS's Review plays the voice in step with
+// the flight. This page's name in that log: "tablet-…" or "pc-…", kept per browser.
+const DEVICE_KEY = "mavisVoiceDevice";
+function deviceName() {
+  try {
+    let d = localStorage.getItem(DEVICE_KEY);
+    if (!d) {
+      const touch = typeof navigator !== "undefined" && navigator.maxTouchPoints > 0;
+      d = `${touch ? "tablet" : "pc"}-${Math.random().toString(16).slice(2, 6)}`;
+      localStorage.setItem(DEVICE_KEY, d);
+    }
+    return d;
+  } catch { return "device"; }
+}
+
 const SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAZGF0YQQAAAAAAA==";
 const MAX_QUEUE = 10;     // far behind (tablet asleep, network stall): skip to the newest
 
@@ -27,6 +44,7 @@ export function useInstructorVoice(audio, active) {
   const nextRef = useRef(() => {});    // start the next queued clip
   const blobsRef = useRef(new Map());  // url -> blob: URL of a clip fetched ahead (null while it is on its way)
   const usedRef = useRef([]);          // urls of clips already started: their blobs are freed a few clips later
+  const heardRef = useRef(null);       // seq of the clip just started, until MAVIS is told it's playing
 
   if (!voiceRef.current && typeof Audio !== "undefined") voiceRef.current = new Audio();
 
@@ -74,6 +92,7 @@ export function useInstructorVoice(audio, active) {
       if (!clip) { playingRef.current = false; setFace(null); return; }
       playingRef.current = true;
       const aUrl = "/mavis" + clip.url, vUrl = clip.video ? "/mavis" + clip.video : null;
+      heardRef.current = clip.seq;          // reported once it actually starts ("playing")
       voice.src = local(aUrl);
       // every sentence: the avatar talks while it plays (its own lip-sync clip if it has one)
       setFace({ video: vUrl ? local(vUrl) : null, audio: voice, seq: clip.seq, phase: clip.phase ?? 0 });
@@ -88,9 +107,20 @@ export function useInstructorVoice(audio, active) {
     };
     nextRef.current = next;
     const onEnd = () => playingRef.current && next();
+    // the clip really started (loaded and the browser let it play): tell MAVIS when
+    const onPlaying = () => {
+      const seq = heardRef.current;
+      if (seq == null || !playingRef.current) return;
+      heardRef.current = null;
+      mavisApi.voiceHeard(seq, deviceName()).catch(() => {});
+    };
     voice.addEventListener("ended", onEnd);
     voice.addEventListener("error", onEnd);          // a clip that won't load: carry on with the rest
-    return () => { voice.removeEventListener("ended", onEnd); voice.removeEventListener("error", onEnd); };
+    voice.addEventListener("playing", onPlaying);
+    return () => {
+      voice.removeEventListener("ended", onEnd); voice.removeEventListener("error", onEnd);
+      voice.removeEventListener("playing", onPlaying);
+    };
   }, []);
 
   const stop = () => {
